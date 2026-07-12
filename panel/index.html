@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>⚡ SNIPER ULTRA FUSION · Multi-Wallet Mint Bot</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<div class="scan"></div>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark">⚡</span>
+    <div>
+      <div class="brand-title">SNIPER<span class="brand-accent">ULTRA</span> · <span class="brand-fusion">FUSION</span></div>
+      <div class="brand-sub">Backend Node · Multi-Wallet · Mirror Mint · Monitor · Instant</div>
+    </div>
+  </div>
+  <div class="stats-bar">
+    <span class="stat"><span class="stat-dot" id="statusDot"></span><span id="statusText">desconectado</span></span>
+    <span class="stat"><span class="stat-label">wallets</span> <span id="walletCount">0</span></span>
+    <span class="stat"><span class="stat-label">proxies</span> <span id="proxyCount">0</span></span>
+    <span class="stat clock" id="clock">--:--:--</span>
+  </div>
+</header>
+
+<main class="grid">
+
+  <!-- COLUMNA IZQUIERDA -->
+  <section class="col col-left">
+
+    <div class="card" id="card-network">
+      <div class="card-head">
+        <h2>01 · Red</h2>
+        <span class="pill" id="chainIdPill">—</span>
+      </div>
+      <div class="network-grid" id="networkGrid"></div>
+      <div class="field-row small">
+        <label>RPC personalizado (opcional)</label>
+        <input type="text" id="rpcInput" placeholder="https://... o deja vacío">
+      </div>
+      <button class="btn btn-primary btn-sm" id="btnConnectNetwork">🔌 Conectar</button>
+      <div class="status-line" id="networkStatus">Sin conectar</div>
+    </div>
+
+    <div class="card" id="card-proxies">
+      <div class="card-head">
+        <h2>02 · Proxies (rotación IP real)</h2>
+        <span class="pill" id="proxyCountPill">0 proxies</span>
+      </div>
+      <textarea id="proxyList" rows="3" placeholder="http://ip:port
+http://user:pass@ip:port
+socks5://ip:port"></textarea>
+      <div class="btn-row">
+        <button class="btn btn-primary btn-sm" id="btnLoadProxies">Cargar Proxies</button>
+        <button class="btn btn-ghost btn-sm" id="btnClearProxies">Vaciar</button>
+      </div>
+      <div class="hint">Al correr en Node, los proxies SÍ rotan la IP real (undici + agents).</div>
+    </div>
+
+    <div class="card" id="card-wallets">
+      <div class="card-head">
+        <h2>03 · Wallets</h2>
+        <span class="pill" id="walletCountPill">0 wallets</span>
+      </div>
+
+      <textarea id="privateKeys" rows="5" placeholder="Private keys (una por línea):
+0x...
+0x..."></textarea>
+
+      <div class="btn-row">
+        <button class="btn btn-primary btn-sm" id="btnLoadWallets">Cargar al servidor</button>
+        <button class="btn btn-ghost btn-sm" id="btnCheckBalances">Balances</button>
+        <button class="btn btn-ghost btn-sm" id="btnClearWallets">Limpiar</button>
+      </div>
+
+      <div class="wallet-list" id="walletList"></div>
+
+      <div class="btn-row">
+        <button class="btn btn-primary btn-sm" id="btnSaveStorage">💾 Guardar cifrado (navegador)</button>
+        <button class="btn btn-ghost btn-sm" id="btnLoadStorage">📂 Cargar de storage</button>
+      </div>
+      <div class="hint">El cifrado AES-GCM + PBKDF2 vive en tu navegador, no en el servidor.</div>
+    </div>
+
+  </section>
+
+  <!-- COLUMNA CENTRAL -->
+  <section class="col col-center">
+
+    <div class="card" id="card-mint">
+      <div class="card-head">
+        <h2>04 · Configuración Mint</h2>
+        <span class="pill pill-dim" id="modeIndicator">listo</span>
+      </div>
+
+      <div class="field-row">
+        <label>URL de la página de mint (auto-scrape)</label>
+        <input type="text" id="launchpadUrl" placeholder="https://opensea.io/collection/... o cualquier página">
+        <button class="btn btn-ghost btn-sm" id="btnScrape" style="margin-top:6px;">🔍 Analizar URL</button>
+      </div>
+
+      <div class="field-row-inline">
+        <div class="field-row">
+          <label>Cantidad por wallet</label>
+          <input type="number" id="quantity" min="1" max="100" value="1">
+        </div>
+        <div class="field-row">
+          <label>Precio por mint (0 = auto)</label>
+          <input type="number" id="manualPrice" step="0.0001" min="0" value="0" placeholder="0 = auto-scrape">
+        </div>
+      </div>
+
+      <div class="field-row">
+        <label>Contrato NFT (auto si se detecta)</label>
+        <input type="text" id="manualContract" placeholder="0x... (opcional si el scrape lo encuentra)">
+      </div>
+
+      <details class="advanced-box">
+        <summary>🔐 Parámetros avanzados (Allowlist / Signature / Merkle)</summary>
+        <div class="field-row-inline">
+          <div class="field-row">
+            <label>Salt</label>
+            <input type="text" id="manualSalt" placeholder="0x...">
+          </div>
+          <div class="field-row">
+            <label>Signature</label>
+            <input type="text" id="manualSignature" placeholder="0x...">
+          </div>
+        </div>
+        <div class="field-row-inline">
+          <div class="field-row">
+            <label>Merkle Proof (coma separados)</label>
+            <input type="text" id="manualProof" placeholder="0x..., 0x...">
+          </div>
+          <div class="field-row">
+            <label>Límite por wallet</label>
+            <input type="number" id="manualLimit" value="0">
+          </div>
+        </div>
+        <div class="field-row">
+          <label>Timestamp</label>
+          <input type="number" id="manualTimestamp" value="0">
+        </div>
+      </details>
+
+      <div class="mode-grid" id="modeGrid"></div>
+
+      <div class="btn-row main-actions">
+        <button class="btn btn-danger btn-lg" id="btnStart">▶ INICIAR</button>
+        <button class="btn btn-ghost btn-lg" id="btnStop" disabled>■ DETENER</button>
+      </div>
+
+      <div class="hint" style="margin-top: 10px; text-align: center;">
+        👁️ MONITOR espera hasta abrir · 🔥 INSTANT ataca sin esperar · 🧬 MIRROR replica el primer mint del mempool
+      </div>
+    </div>
+
+  </section>
+
+  <!-- COLUMNA DERECHA -->
+  <section class="col col-right">
+    <div class="card terminal-card">
+      <div class="card-head">
+        <h2>05 · Terminal (en vivo · SSE)</h2>
+        <button class="btn btn-ghost btn-sm" id="btnClearTerm">Limpiar</button>
+      </div>
+      <div class="terminal" id="terminal"></div>
+    </div>
+  </section>
+
+</main>
+
+<script src="vendor/ethers.umd.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
