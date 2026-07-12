@@ -1,7 +1,7 @@
 {
   "name": "sniper-ultra-fusion",
-  "version": "3.1.0",
-  "description": "SNIPER ULTRA FUSION — Bot NFT multi-cadena con backend Node.js + panel visual, mint paralelo masivo, Mirror Mint mempool, OpenSea API, monitor loop, cifrado local y rotación real de proxies.",
+  "version": "3.2.0",
+  "description": "SNIPER ULTRA FUSION v3.2 — Bot NFT multi-cadena con backend Node.js + panel visual, mint paralelo masivo, BackendFetcher (ingeniería inversa automática), WL on-chain pre-check, gas RACE/SAFE, concurrencia adaptativa, prioridad por saldo, Mirror Mint mempool, OpenSea API, monitor loop, cifrado local y rotación real de proxies.",
   "main": "server.js",
   "type": "commonjs",
   "scripts": {

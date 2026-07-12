@@ -19,6 +19,7 @@
 require('dotenv').config();
 
 const path = require('path');
+const fs = require('fs');
 const express = require('express');
 const cors = require('cors');
 const chalk = require('chalk');
@@ -30,8 +31,27 @@ const { WalletManager } = require('./src/wallets/manager');
 const { ProxyRotator } = require('./src/proxies/rotator');
 const { MintScraper } = require('./src/mint/scraper');
 const { OpenSeaEnhancedAPI } = require('./src/apis/opensea-enhanced');
+const { BackendFetcher } = require('./src/apis/backend-fetcher');
 const { MintEngine } = require('./src/mint/mint-engine');
 const { emit, addSubscriber, removeSubscriber, broadcast } = require('./src/util/logger');
+
+// ---------------------------------------------------------------------
+// Config (config/mint-config.json)
+// ---------------------------------------------------------------------
+function loadMintConfig() {
+  const p = path.join(__dirname, 'config', 'mint-config.json');
+  try {
+    return JSON.parse(fs.readFileSync(p, 'utf8'));
+  } catch (e) {
+    console.warn(chalk.yellow(`⚠️ No se pudo leer ${p}: ${e.message} — se usan defaults`));
+    return {
+      backend: { endpoint_detection: 'auto', custom_endpoint: null, headers: {}, retry_attempts: 3, timeout_ms: 5000 },
+      whitelist: { check_onchain: true, skip_if_no_wl: true },
+      parallel: { max_concurrent: 50, batch_size: 10, delay_between_batches_ms: 100 }
+    };
+  }
+}
+const mintConfig = loadMintConfig();
 
 // ---------------------------------------------------------------------
 // State (server-side)
@@ -47,8 +67,10 @@ const state = {
   // FIX v3.1: OpenSea v2 /collections/{slug} es público — lo usamos SIEMPRE.
   // La API key se usa solo para endpoints premium (listings, etc.).
   opensea: new OpenSeaEnhancedAPI(process.env.OPENSEA_API_KEY || null),
+  backendFetcher: null,  // se crea en connectNetwork
   engine: null,
-  running: false
+  running: false,
+  config: mintConfig
 };
 
 async function connectNetwork(key, customRpc = null) {
@@ -66,7 +88,18 @@ async function connectNetwork(key, customRpc = null) {
   state.network = { ...net, rpc };
   state.provider = provider;
   state.wsProvider = wsProvider;
-  state.engine = new MintEngine({ networkConfig: net, provider, wsProvider });
+  // BackendFetcher comparte el ProxyRotator del servidor
+  state.backendFetcher = new BackendFetcher({
+    proxyRotator: state.proxies,
+    config: state.config.backend || {}
+  });
+  state.engine = new MintEngine({
+    networkConfig: net,
+    provider,
+    wsProvider,
+    config: state.config,
+    backendFetcher: state.backendFetcher
+  });
   state.wallets.rebindProvider(provider);
 
   emit(`✅ Conectado a ${net.name} (chainId ${network.chainId})${wsProvider ? ' + WS' : ''}`, 'ok');
@@ -263,7 +296,10 @@ app.post('/api/mint', async (req, res) => {
           ? (Array.isArray(manual.proof) ? manual.proof : String(manual.proof).split(',').map(s => s.trim()).filter(Boolean))
           : (scraped?.proof || []),
         limit: manual.limit ? parseInt(manual.limit, 10) : (scraped?.limit || 0),
-        timestamp: manual.timestamp ? parseInt(manual.timestamp, 10) : (scraped?.timestamp || 0)
+        timestamp: manual.timestamp ? parseInt(manual.timestamp, 10) : (scraped?.timestamp || 0),
+        // v3.2: URL de la página del mint para que BackendFetcher haga
+        // ingeniería inversa del backend interno (si el usuario la pasó).
+        mintPageUrl: url || null
       };
 
       if (!params.contract) {
@@ -320,8 +356,82 @@ app.get('/api/status', (req, res) => {
     } : null,
     wallets: state.wallets.count(),
     proxies: state.proxies.toJSON(),
-    opensea: !!state.opensea
+    opensea: !!state.opensea,
+    backendFetcher: state.backendFetcher ? state.backendFetcher.cacheStats() : null,
+    config: {
+      whitelist: state.config.whitelist,
+      parallel: state.config.parallel,
+      gas: state.config.gas
+    }
   });
+});
+
+// ---- Config (leer/actualizar en caliente)
+app.get('/api/config', (req, res) => {
+  res.json({ ok: true, config: state.config });
+});
+
+app.post('/api/config', (req, res) => {
+  const patch = req.body || {};
+  // Merge superficial por sección
+  for (const section of ['backend', 'whitelist', 'parallel', 'gas']) {
+    if (patch[section] && typeof patch[section] === 'object') {
+      state.config[section] = { ...(state.config[section] || {}), ...patch[section] };
+    }
+  }
+  // Reinyectar en engine y backendFetcher
+  if (state.engine) {
+    state.engine.config = { ...state.engine.config, ...state.config };
+  }
+  if (state.backendFetcher) {
+    state.backendFetcher.cfg = { ...state.backendFetcher.cfg, ...(state.config.backend || {}) };
+  }
+  emit('🛠️ Config actualizada en caliente', 'info');
+  res.json({ ok: true, config: state.config });
+});
+
+// ---- Whitelist manual check (útil para debug antes de mintear)
+app.post('/api/whitelist/check', async (req, res) => {
+  try {
+    if (!state.engine || !state.provider) return res.status(400).json({ ok: false, error: 'red no conectada' });
+    const { contract, proof } = req.body || {};
+    if (!contract) return res.status(400).json({ ok: false, error: 'falta contract' });
+    if (state.wallets.count() === 0) return res.status(400).json({ ok: false, error: 'sin wallets' });
+    const c = new ethers.Contract(contract, require('./src/mint/mint-engine').DEFAULT_MINT_ABI, state.provider);
+    const rows = await Promise.all(state.wallets.wallets.map(async (w) => {
+      const r = await state.engine.checkWalletWhitelist(w.address, c, { proof: proof || [] });
+      return { address: w.address, ...r };
+    }));
+    res.json({ ok: true, results: rows });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: e.message });
+  }
+});
+
+// ---- Backend fetcher (endpoint detection manual)
+app.post('/api/backend/detect', async (req, res) => {
+  try {
+    if (!state.backendFetcher) return res.status(400).json({ ok: false, error: 'backend fetcher no inicializado' });
+    const { url } = req.body || {};
+    if (!url) return res.status(400).json({ ok: false, error: 'falta url' });
+    const endpoint = await state.backendFetcher.detectEndpoint(url);
+    res.json({ ok: true, endpoint });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: e.message });
+  }
+});
+
+app.post('/api/backend/fetch-wallet', async (req, res) => {
+  try {
+    if (!state.backendFetcher) return res.status(400).json({ ok: false, error: 'backend fetcher no inicializado' });
+    const { url, wallet } = req.body || {};
+    if (!url || !wallet) return res.status(400).json({ ok: false, error: 'faltan url y wallet' });
+    const endpoint = await state.backendFetcher.detectEndpoint(url);
+    const data = await state.backendFetcher.fetchForWallet(wallet, endpoint);
+    res.json({ ok: true, endpoint, data });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: e.message });
+  }
 });
 
 // Root → panel index
@@ -336,8 +446,9 @@ const HOST = process.env.HOST || '127.0.0.1';
 (async function boot() {
   console.log(chalk.cyan(`
 ╔═══════════════════════════════════════════════════════════════╗
-║      ⚡  SNIPER  ULTRA  FUSION  v3.0  ⚡                      ║
+║      ⚡  SNIPER  ULTRA  FUSION  v3.2  ⚡                      ║
 ║      Backend Node.js + Panel Web + Mint Paralelo Masivo      ║
+║      + BackendFetcher · WL on-chain · Gas RACE/SAFE          ║
 ║      Monitor · Ultra-Fast · Instant · Mirror Mint (mempool)  ║
 ╚═══════════════════════════════════════════════════════════════╝
 `));

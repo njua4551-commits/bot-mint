@@ -1,0 +1,36 @@
+{
+  "backend": {
+    "endpoint_detection": "auto",
+    "custom_endpoint": null,
+    "headers": {},
+    "retry_attempts": 3,
+    "timeout_ms": 5000,
+    "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    "backoff_base_ms": 500,
+    "backoff_max_ms": 15000,
+    "cache_ttl_ms": 300000
+  },
+  "whitelist": {
+    "check_onchain": true,
+    "skip_if_no_wl": true,
+    "cache_ttl_ms": 60000
+  },
+  "parallel": {
+    "max_concurrent": 50,
+    "min_concurrent": 20,
+    "batch_size": 10,
+    "delay_between_batches_ms": 100,
+    "adaptive_scaling": true,
+    "prewarm_nonces": true,
+    "prewarm_balances": true,
+    "priority_by_balance": true
+  },
+  "gas": {
+    "mode": "RACE",
+    "race_multiplier_pct": 130,
+    "safe_multiplier_pct": 110,
+    "replacement_bump_pct": 130,
+    "individual_retry_on_replacement": true,
+    "individual_retry_max_attempts": 2
+  }
+}
