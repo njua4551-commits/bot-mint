@@ -21,7 +21,7 @@ require('dotenv').config();
 const path = require('path');
 const fs = require('fs');
 const express = require('express');
-const cors = require('cors');
+const { protectPanel } = require('./panel-access');
 const chalk = require('chalk');
 const { ethers } = require('ethers');
 
@@ -111,7 +111,9 @@ async function connectNetwork(key, customRpc = null) {
 // Express
 // ---------------------------------------------------------------------
 const app = express();
-app.use(cors());
+const PORT = Number(process.env.PORT || '8787');
+const HOST = process.env.HOST || '127.0.0.1';
+const panelToken = protectPanel(app, HOST, PORT);
 app.use(express.json({ limit: '2mb' }));
 app.use(express.static(path.join(__dirname, 'panel')));
 
@@ -440,8 +442,6 @@ app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'panel', 'index.htm
 // ---------------------------------------------------------------------
 // Boot
 // ---------------------------------------------------------------------
-const PORT = parseInt(process.env.PORT || '8787', 10);
-const HOST = process.env.HOST || '127.0.0.1';
 
 (async function boot() {
   console.log(chalk.cyan(`
@@ -460,9 +460,11 @@ const HOST = process.env.HOST || '127.0.0.1';
   }
 
   app.listen(PORT, HOST, () => {
-    console.log(chalk.green(`\n🚀 Panel:  http://${HOST}:${PORT}`));
-    console.log(chalk.green(`🚀 API:    http://${HOST}:${PORT}/api/status\n`));
-    console.log(chalk.gray('   Abrí la URL del panel en tu navegador para operar.\n'));
+    const origin = `http://${HOST === '::1' ? '[::1]' : HOST}:${PORT}`;
+    console.log(chalk.green(`\n🚀 Panel:  ${origin}`));
+    console.log(chalk.green(`🚀 API:    ${origin}/api/status\n`));
+    if (!process.env.PANEL_TOKEN) console.log('Token temporal del panel (no compartir):', panelToken);
+    console.log(chalk.gray('   Abrí el panel e ingresá el token local. No lo incluyas en la URL.\n'));
   });
 })();
 

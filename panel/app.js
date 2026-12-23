@@ -53,15 +53,16 @@ function playSound() {
 }
 
 // ---------- API client ----------
+let panelAuth;
 const api = {
   async get(path) {
-    const r = await fetch(path);
+    const r = await fetch(path, {headers:{Authorization:panelAuth}});
     return r.json();
   },
   async post(path, body = {}) {
     const r = await fetch(path, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Authorization:panelAuth },
       body: JSON.stringify(body)
     });
     return r.json();
@@ -165,8 +166,12 @@ function setStatus(txt, on) {
 }
 
 // ---------- SSE (live logs) ----------
-function connectStream() {
-  const es = new EventSource('/api/stream');
+async function connectStream() {
+  let result;
+  try { result = await api.post('/api/stream-ticket'); }
+  catch { return setTimeout(connectStream, 3000); }
+  if (!result.ticket) return setStatus('Recargá para autenticar el panel', false);
+  const es = new EventSource('/api/stream?ticket=' + encodeURIComponent(result.ticket));
   es.addEventListener('log', (e) => {
     try {
       const { msg, level } = JSON.parse(e.data);
@@ -463,10 +468,14 @@ function loadSettings() {
 
 // ---------- Init ----------
 async function init() {
+  const token = prompt('Token local de la terminal o PANEL_TOKEN (solo en memoria)');
+  if (!token) return setStatus('Recargá para autenticar el panel', false);
+  panelAuth = `Bearer ${token.trim()}`;
   loadSettings();
   renderModes();
 
   const nets = await api.get('/api/networks');
+  if (!nets.networks) return setStatus('Token inválido. Recargá el panel', false);
   state.networks = nets.networks;
 
   // pref current network from settings or from server
