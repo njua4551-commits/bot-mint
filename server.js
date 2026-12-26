@@ -21,18 +21,24 @@ require('dotenv').config();
 const path = require('path');
 const fs = require('fs');
 const express = require('express');
-const { protectPanel } = require('./panel-access');
 const chalk = require('chalk');
 const { ethers } = require('ethers');
 
-const { getNetwork, listNetworks } = require('./src/net/networks');
+const { resolveNetwork, listNetworks } = require('./src/net/networks');
+const { selectRpc } = require('./src/net/select-rpc');
 const { makeHttpProvider, makeWsProvider, withTimeout } = require('./src/net/provider-factory');
 const { WalletManager } = require('./src/wallets/manager');
 const { ProxyRotator } = require('./src/proxies/rotator');
 const { MintScraper } = require('./src/mint/scraper');
 const { OpenSeaEnhancedAPI } = require('./src/apis/opensea-enhanced');
 const { BackendFetcher } = require('./src/apis/backend-fetcher');
-const { MintEngine } = require('./src/mint/mint-engine');
+const { MintEngine, validateQuantity } = require('./src/mint/mint-engine');
+const { priceLimit, previewWallets } = require('./src/mint/validation');
+const { SessionLimit } = require('./src/mint/session-limit');
+const sessionLimit = new SessionLimit();
+const { discover } = require('./src/mint/discovery');
+const { assess, scenario, PaperHistory } = require('./src/mint/paper');
+const history = new PaperHistory();
 const { emit, addSubscriber, removeSubscriber, broadcast } = require('./src/util/logger');
 
 // ---------------------------------------------------------------------
@@ -57,7 +63,8 @@ const mintConfig = loadMintConfig();
 // State (server-side)
 // ---------------------------------------------------------------------
 const state = {
-  networkKey: process.env.DEFAULT_NETWORK || 'monad',
+  networkKey: process.env.DEFAULT_NETWORK || 'monad-testnet',
+  connecting: false,
   network: null,           // config
   provider: null,          // JsonRpcProvider
   wsProvider: null,        // WebSocketProvider or null
@@ -73,19 +80,24 @@ const state = {
   config: mintConfig
 };
 
-async function connectNetwork(key, customRpc = null) {
-  const net = getNetwork(key);
-  if (!net) throw new Error(`Red desconocida: ${key}`);
-  const rpc = customRpc || net.defaultRpc;
+async function connectNetwork(key, options) {
+  const net = resolveNetwork(key, options);
+  const rpc = net.defaultRpc;
   if (!rpc) throw new Error(`Sin RPC para ${net.name}`);
-  emit(`🌐 Conectando ${net.name} → ${rpc}`, 'info');
+  emit(`🌐 Conectando ${net.name}`, 'info');
 
-  const provider = makeHttpProvider(rpc, net.chainId || undefined);
-  const network = await withTimeout(provider.getNetwork(), 8000, `getNetwork ${net.name}`);
-  const wsProvider = makeWsProvider(net.wsRpc, net.chainId || undefined);
-
+  let provider, wsProvider, network, route;
+  try {
+    route = await selectRpc(net, options, makeHttpProvider, withTimeout);
+    ({ provider, network } = route);
+    wsProvider = makeWsProvider(net.wsRpc, net.chainId);
+  } catch {
+    provider?.destroy?.();
+    throw new Error(`No se pudo confirmar la red ${net.chainId}. Revisá el RPC y el Chain ID`);
+  }
+  const previous = [state.provider, state.wsProvider];
   state.networkKey = key;
-  state.network = { ...net, rpc };
+  state.network = { ...net, rpcMs: route.ms, rpcCount: route.count };
   state.provider = provider;
   state.wsProvider = wsProvider;
   // BackendFetcher comparte el ProxyRotator del servidor
@@ -101,10 +113,17 @@ async function connectNetwork(key, customRpc = null) {
     backendFetcher: state.backendFetcher
   });
   state.wallets.rebindProvider(provider);
+  for (const old of previous) {
+    if (old && old !== provider && old !== wsProvider) {
+      try { await old.destroy(); } catch { emit('No se pudo cerrar la conexión anterior', 'warn'); }
+    }
+  }
 
   emit(`✅ Conectado a ${net.name} (chainId ${network.chainId})${wsProvider ? ' + WS' : ''}`, 'ok');
-  broadcast('network', { key, name: net.name, chainId: Number(network.chainId), rpc, ws: !!wsProvider });
-  return { key, name: net.name, chainId: Number(network.chainId), rpc, ws: !!wsProvider };
+  const info = { key, name: net.name, currency: net.currency, chainId: net.chainId, ws: !!wsProvider,
+    rpcMs: route.ms, rpcCount: route.count, sessionLimit: sessionLimit.status(net.chainId) };
+  broadcast('network', info);
+  return info;
 }
 
 // ---------------------------------------------------------------------
@@ -112,8 +131,14 @@ async function connectNetwork(key, customRpc = null) {
 // ---------------------------------------------------------------------
 const app = express();
 const PORT = Number(process.env.PORT || '8787');
-const HOST = process.env.HOST || '127.0.0.1';
-const panelToken = protectPanel(app, HOST, PORT);
+const HOST = '127.0.0.1';
+const panelToken = require('./panel-access').protectPanel(app, HOST, PORT);
+app.use('/api', (req, res, next) => {
+  if (req.method === 'POST' && state.running && req.path !== '/stop') {
+    return res.status(409).json({ ok: false, error: 'Operación en curso' });
+  }
+  next();
+});
 app.use(express.json({ limit: '2mb' }));
 app.use(express.static(path.join(__dirname, 'panel')));
 
@@ -127,6 +152,8 @@ app.get('/api/stream', (req, res) => {
   });
   res.flushHeaders();
   addSubscriber(res);
+  const snapshot = { running: state.running, preview: state.activePreview, sessionLimit: sessionLimit.status(state.network?.chainId) };
+  res.write(`event: running\ndata: ${JSON.stringify(snapshot)}\n\n`);
   req.on('close', () => removeSubscriber(res));
 });
 
@@ -139,19 +166,24 @@ app.get('/api/networks', (req, res) => {
       name: state.network.name,
       chainId: state.network.chainId,
       currency: state.network.currency,
-      rpc: state.network.rpc
+      rpcMs: state.network.rpcMs, rpcCount: state.network.rpcCount,
+      sessionLimit: sessionLimit.status(state.network.chainId),
     } : null
   });
 });
 
 app.post('/api/network/connect', async (req, res) => {
+  if (state.connecting || state.running || scanning) return res.status(409).json({ ok: false, error: 'Esperá a que termine la operación en curso' });
+  state.connecting = true;
   try {
-    const { key, rpc } = req.body || {};
-    const info = await connectNetwork(key, rpc);
+    const { key, rpc, backupRpc, chainId, currency } = req.body || {};
+    const info = await connectNetwork(key, { rpc, backupRpc, chainId, currency });
     res.json({ ok: true, ...info });
   } catch (e) {
     emit(`❌ Error conectando: ${e.message}`, 'err');
     res.status(400).json({ ok: false, error: e.message });
+  } finally {
+    state.connecting = false;
   }
 });
 
@@ -211,21 +243,14 @@ app.post('/api/proxies/clear', (req, res) => {
 });
 
 // ---- Scrape / Params
-// Auto-reconexión a la red correcta cuando OpenSea devuelve un `chain`
-// distinto al actualmente conectado (ej: usuario en Monad, mint en Robinhood).
+// Nunca cambiar de red por un dato recibido de una página externa.
 async function ensureNetworkForChain(chainName) {
   if (!chainName) return;
   const target = String(chainName).toLowerCase();
   const alias = { mainnet: 'ethereum', matic: 'polygon' };
   const key = alias[target] || target;
   if (state.networkKey === key) return;
-  const net = getNetwork(key);
-  if (!net) {
-    emit(`⚠️ OpenSea devolvió chain='${chainName}' pero no está en networks.js`, 'warn');
-    return;
-  }
-  emit(`🔄 Auto-reconectando a ${net.name} (chain devuelto por OpenSea)`, 'info');
-  await connectNetwork(key);
+  throw new Error(`La colección indica ${key}; la red conectada es ${state.networkKey}`);
 }
 
 app.post('/api/scrape', async (req, res) => {
@@ -239,7 +264,6 @@ app.post('/api/scrape', async (req, res) => {
       try {
         const taker = state.wallets.count() > 0 ? state.wallets.publicList()[0].address : '0x0000000000000000000000000000000000000000';
         params = await state.opensea.fetchMintParams(taker, url);
-        if (params && params.chain) await ensureNetworkForChain(params.chain);
       } catch (e) {
         emit(`OpenSea API falló: ${e.message} → cae a scraper`, 'warn');
       }
@@ -247,23 +271,107 @@ app.post('/api/scrape', async (req, res) => {
     if (!params || !params.contract) {
       params = await state.scraper.scrape(url, { proxy: state.proxies.forWallet(0) });
     }
+    await ensureNetworkForChain(params?.chain);
     res.json({ ok: !!params, platform, params });
   } catch (e) {
     res.status(500).json({ ok: false, error: e.message });
   }
 });
 
+// ---- Discovery and simulation history (no signer or transaction methods)
+let scanning = false;
+app.post('/api/discovery', async (req, res) => {
+  const engine = state.engine;
+  if (scanning || state.connecting || !engine || req.body?.chainId !== 10143) {
+    return res.status(409).json({ ok: false, error: 'Conectá Monad Testnet y esperá a que termine la consulta' });
+  }
+  scanning = true;
+  try {
+    const scan = await discover(engine, req.body.quantity);
+    if (engine !== state.engine || state.connecting) throw new Error('La red cambió durante la consulta');
+    res.json({ ok: true, ...scan });
+  } catch {
+    res.status(400).json({ ok: false, error: 'No se pudo verificar el rango de bloques en Monad Testnet' });
+  } finally { scanning = false; }
+});
+
+app.get('/api/paper', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try { res.json({ ok: true, records: history.list() }); }
+  catch (err) { res.status(500).json({ ok: false, error: err.message }); }
+});
+
+app.post('/api/paper/scenario', (req, res) => {
+  try {
+    const report = history.list().find(r => r.id === req.body?.id);
+    if (!report) throw new Error('Simulación no encontrada');
+    const replay = scenario(report, req.body.netSale);
+    if (!replay) throw new Error('Falta el importe neto o no se simularon NFT');
+    res.json({ ok: true, scenario: replay });
+  } catch { res.status(400).json({ ok: false, error: 'Revisá la simulación y el importe neto' }); }
+});
+
+function paperResult(input, result) {
+  if (!input.preview) return result;
+  try {
+    const paper = assess(input, result);
+    try { history.save(paper); }
+    catch { emit('No se pudo guardar la simulación en el historial local', 'warn'); }
+    return { ...result, paper };
+  } catch {
+    emit('No se pudo calcular el informe de la simulación', 'warn');
+    return result;
+  }
+}
+
 // ---- Mint
 app.post('/api/mint', async (req, res) => {
   if (state.running) return res.status(409).json({ ok: false, error: 'ya hay un run en curso' });
   if (!state.engine) return res.status(400).json({ ok: false, error: 'red no conectada' });
-  if (state.wallets.count() === 0) return res.status(400).json({ ok: false, error: 'sin wallets' });
-
-  const { url, mode = 'monitor', quantity = 1, manual = {} } = req.body || {};
+  const { url, mode = 'monitor', quantity = 1, manual = {}, chainId, preview = true, addresses } = req.body || {};
+  let wallets;
+  let reserveCost;
+  const automatic = mode === 'auto';
+  const executionMode = automatic ? 'monitor' : mode;
+  try {
+    if (state.connecting || chainId !== state.network.chainId) throw new Error('Conectá la red seleccionada primero');
+    if (!['auto', 'watch', 'monitor', 'safe', 'race', 'instant', 'mirror', 'informative', 'ultra-fast'].includes(mode) ||
+        typeof preview !== 'boolean') throw new Error('Modo inválido');
+    if (mode === 'watch' && (!preview || url)) {
+      throw new Error('Vigilar solo admite simulaciones por contrato, sin URL');
+    }
+    if (mode === 'informative' && !preview) throw new Error('El modo informativo no permite envíos');
+    validateQuantity(quantity);
+    priceLimit(manual.price);
+    const budget = priceLimit(manual.budget);
+    if (!preview && budget <= 0n) throw new Error('Indicá un presupuesto total positivo con gas');
+    if (!preview) reserveCost = sessionLimit.authorize(chainId, manual.sessionLimit ?? manual.budget, budget);
+    wallets = addresses === undefined ? state.wallets.wallets
+      : previewWallets(addresses, { chainId, preview, url }, state.provider);
+    if (!wallets.length) throw new Error('Faltan direcciones para simular o wallets cargadas');
+    if (!preview) {
+      const selected = req.body.selected;
+      if (!Array.isArray(selected) || selected.length !== wallets.length ||
+          wallets.some((w, i) => selected[i] !== w.address)) {
+        throw new Error('La lista de wallets cambió. Revisala antes de enviar');
+      }
+    }
+    if (chainId === 10143 && url) throw new Error('Para esta prueba usá solo el contrato de Monad Testnet');
+    if (state.networkKey === 'custom' && url) throw new Error('En una red personalizada usá la dirección del contrato, sin URL');
+    if (!preview && !ethers.isAddress(manual.contract)) throw new Error('Verificá la dirección del contrato antes del envío');
+    if (!url && !ethers.isAddress(manual.contract)) throw new Error('Falta una dirección de contrato válida');
+  } catch (e) {
+    return res.status(400).json({ ok: false, error: e.message });
+  }
+  const paperInput = { chainId, currency: state.network.currency, quantity, mode, preview,
+    contract: manual.contract, budget: manual.budget };
   state.running = true;
+  state.engine.resetStop();
+  state.activePreview = preview;
+  broadcast('running', { running: true, preview });
 
   // Responde inmediato — el run se ejecuta en background y stream por SSE.
-  res.json({ ok: true, started: true, mode });
+  res.json({ ok: true, started: true, mode: automatic ? 'auto' : mode });
 
   (async () => {
     try {
@@ -275,23 +383,28 @@ app.post('/api/mint', async (req, res) => {
           if (platform === 'opensea' && state.opensea) {
             const taker = state.wallets.count() > 0 ? state.wallets.publicList()[0].address : '0x0000000000000000000000000000000000000000';
             scraped = await state.opensea.fetchMintParams(taker, url);
-            if (scraped && scraped.chain) {
-              // Auto-reconectar a la red correcta si es distinta
-              await ensureNetworkForChain(scraped.chain);
-            }
           }
           if (!scraped || !scraped.contract) {
             const s = await state.scraper.scrape(url, { proxy: state.proxies.forWallet(0) });
             if (s && s.contract) scraped = { ...(scraped || {}), ...s };
           }
         } catch (e) {
-          emit(`Scraping falló: ${e.message}`, 'warn');
+          throw new Error(`Scraping falló: ${e.message}`);
         }
+        if (!ethers.isAddress(scraped?.contract)) throw new Error('No se pudo verificar el contrato de la URL');
+        if (manual.contract && ethers.getAddress(manual.contract) !== ethers.getAddress(scraped.contract)) {
+          throw new Error('El contrato no coincide con la URL');
+        }
+        await ensureNetworkForChain(scraped.chain);
       }
 
       const params = {
         contract: manual.contract || scraped?.contract || null,
-        price: (manual.price !== undefined && manual.price !== '') ? parseFloat(manual.price) : (scraped?.price || 0),
+        price: manual.price ?? '0',
+        budget: manual.budget,
+        reserveCost,
+        preview,
+        testOnly: chainId === 10143 && !url,
         salt: manual.salt || scraped?.salt || null,
         signature: manual.signature || scraped?.signature || null,
         proof: (manual.proof && manual.proof.length)
@@ -309,40 +422,26 @@ app.post('/api/mint', async (req, res) => {
         broadcast('run-complete', { success: false, error: 'no contract' });
         return;
       }
-      emit(`📋 Contract: ${params.contract} · price=${params.price}`, 'info');
+      emit(`${automatic ? '🤖 AUTOPILOT' : '📋'} Contract: ${params.contract} · price=${params.price}`, 'info');
 
-      const wallets = state.wallets.wallets; // internal list w/ .wallet
-
-      if (mode === 'mirror') {
-        const r = await state.engine.runMirrorMint({
-          contractAddress: params.contract,
-          wallets,
-          quantity: parseInt(quantity, 10) || 1
-        });
-        broadcast('run-complete', r);
-      } else {
-        await state.engine.runWithMonitoring({
-          params,
-          wallets,
-          quantity: parseInt(quantity, 10) || 1,
-          mode
-        });
-      }
+      paperInput.contract = params.contract;
+      const result = mode === 'mirror'
+        ? await state.engine.runMirrorMint({ contractAddress: params.contract, price: params.price, budget: params.budget, reserveCost, preview, wallets, quantity })
+        : await state.engine.runWithMonitoring({ params, wallets, quantity, mode: executionMode });
+      broadcast('run-complete', paperResult(paperInput, result));
     } catch (e) {
       emit(`❌ Run falló: ${e.message}`, 'err');
-      broadcast('run-complete', { success: false, error: e.message });
+      broadcast('run-complete', paperResult(paperInput, { success: false, error: e.message }));
     } finally {
       state.running = false;
-      broadcast('running', { running: false });
+      broadcast('running', { running: false, sessionLimit: sessionLimit.status(chainId) });
     }
   })();
 });
 
 app.post('/api/stop', (req, res) => {
-  if (state.engine) state.engine.stop();
-  state.running = false;
-  emit('⏹ Detenido por usuario', 'warn');
-  broadcast('running', { running: false });
+  if (state.running) state.engine.stop();
+  emit('Deteniendo nuevos envíos…', 'warn');
   res.json({ ok: true });
 });
 
@@ -399,6 +498,8 @@ app.post('/api/whitelist/check', async (req, res) => {
     const { contract, proof } = req.body || {};
     if (!contract) return res.status(400).json({ ok: false, error: 'falta contract' });
     if (state.wallets.count() === 0) return res.status(400).json({ ok: false, error: 'sin wallets' });
+    await state.engine.verifyProviderNetwork();
+    await state.engine.validateContractAddress(contract, state.network.chainId === 10143);
     const c = new ethers.Contract(contract, require('./src/mint/mint-engine').DEFAULT_MINT_ABI, state.provider);
     const rows = await Promise.all(state.wallets.wallets.map(async (w) => {
       const r = await state.engine.checkWalletWhitelist(w.address, c, { proof: proof || [] });
@@ -449,7 +550,7 @@ app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'panel', 'index.htm
 ║      ⚡  SNIPER  ULTRA  FUSION  v3.2  ⚡                      ║
 ║      Backend Node.js + Panel Web + Mint Paralelo Masivo      ║
 ║      + BackendFetcher · WL on-chain · Gas RACE/SAFE          ║
-║      Monitor · Ultra-Fast · Instant · Mirror Mint (mempool)  ║
+║      Monitor · Ultra-Fast · Instant · Mirror por eventos     ║
 ╚═══════════════════════════════════════════════════════════════╝
 `));
 
@@ -460,11 +561,10 @@ app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'panel', 'index.htm
   }
 
   app.listen(PORT, HOST, () => {
-    const origin = `http://${HOST === '::1' ? '[::1]' : HOST}:${PORT}`;
-    console.log(chalk.green(`\n🚀 Panel:  ${origin}`));
-    console.log(chalk.green(`🚀 API:    ${origin}/api/status\n`));
-    if (!process.env.PANEL_TOKEN) console.log('Token temporal del panel (no compartir):', panelToken);
-    console.log(chalk.gray('   Abrí el panel e ingresá el token local. No lo incluyas en la URL.\n'));
+    if (!process.env.PANEL_TOKEN) console.log(`Token temporal del panel (privado): ${panelToken}`);
+    console.log(chalk.green(`\n🚀 Panel:  http://${HOST}:${PORT}`));
+    console.log(chalk.green(`🚀 API:    http://${HOST}:${PORT}/api/status\n`));
+    console.log(chalk.gray('   Abrí la URL del panel en tu navegador para operar.\n'));
   });
 })();
 

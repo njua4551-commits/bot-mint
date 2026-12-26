@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="236" height="144" viewBox="0 0 236 144" fill="none">
+  <defs>
+    <linearGradient id="fade">
+      <stop stop-color="white" stop-opacity="0"/>
+      <stop offset="1" stop-color="white"/>
+    </linearGradient>
+    <mask id="mask"><path fill="url(#fade)" d="M0 0h236v144H0z"/></mask>
+    <pattern id="grid" width="62" height="32" patternUnits="userSpaceOnUse">
+      <path d="m0 0 62 32m0-32L0 32" stroke="#aa9afe" stroke-opacity=".25" stroke-width=".7"/>
+    </pattern>
+    <linearGradient id="edge">
+      <stop stop-color="#ae96ff"/>
+      <stop offset=".08" stop-color="#8360fc"/>
+      <stop offset=".46" stop-color="#5836cc"/>
+      <stop offset=".5" stop-color="#9c80ff"/>
+      <stop offset=".54" stop-color="#44249f"/>
+      <stop offset=".9" stop-color="#32148d"/>
+      <stop offset="1" stop-color="#8157ff"/>
+    </linearGradient>
+    <linearGradient id="face" x1=".25" y1="0" x2=".66" y2="1">
+      <stop stop-color="#dacfff"/>
+      <stop offset=".44" stop-color="#ae90ff"/>
+      <stop offset="1" stop-color="#7542fe"/>
+    </linearGradient>
+    <linearGradient id="base" x2=".5" y2="1">
+      <stop stop-color="#6144f7"/>
+      <stop offset=".65" stop-color="#4021b1"/>
+      <stop offset="1" stop-color="#b8a1ff"/>
+    </linearGradient>
+    <path id="lid" d="M-56-4-8-29Q0-33 8-29L56-4Q64 0 56 4L8 29Q0 33-8 29L-56 4Q-64 0-56-4Z"/>
+    <g id="layer" stroke-linejoin="round">
+      <path d="M-60 0v10q0 2 4 4l48 25q8 4 16 0l48-25q4-2 4-4V0" fill="url(#edge)" stroke="#b798ff" stroke-width=".6"/>
+      <use href="#lid" fill="url(#base)" stroke="#c6aeff"/>
+    </g>
+  </defs>
+  <path fill="url(#grid)" mask="url(#mask)" d="M0 0h236v144H0z"/>
+  <g transform="translate(140 46)">
+    <path d="M-145 85 156-70M-155-12 120 130M-166 140 160-28" stroke="#b29aff" stroke-opacity=".34"/>
+    <use href="#layer" y="44" opacity=".55"/>
+    <use href="#layer" y="22" opacity=".85"/>
+    <use href="#layer"/>
+    <use href="#lid" fill="url(#face)" stroke="#e1deff"/>
+    <path d="m-28-3 13-7 32 1-13 7zm7 9 10-5 24 .5-10 5zm8 7 8-4 11 .2-8 4z" fill="#faf6ff" transform="translate(5 -1) skewX(-15)"/>
+    <path d="M-89 25v8m-4-4h8M58-30v8m-4-4h8M74 51v5m-2.5-2.5h5" stroke="#dacaff" stroke-width="1.2"/>
+  </g>
+</svg>

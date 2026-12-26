@@ -2,177 +2,262 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>⚡ SNIPER ULTRA FUSION · Multi-Wallet Mint Bot</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nuevo mint · Sniper Ultra Fusion</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-
-<div class="scan"></div>
-
-<header class="topbar">
-  <div class="brand">
-    <span class="brand-mark">⚡</span>
-    <div>
-      <div class="brand-title">SNIPER<span class="brand-accent">ULTRA</span> · <span class="brand-fusion">FUSION</span></div>
-      <div class="brand-sub">Backend Node · Multi-Wallet · Mirror Mint · Monitor · Instant</div>
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="layers" viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></symbol>
+  <symbol id="wallet" viewBox="0 0 24 24"><path d="M20 8V6H5a2 2 0 0 1 0-4h13v4M3 4v14a2 2 0 0 0 2 2h15v-4M22 10h-6a3 3 0 0 0 0 6h6zM16 13h.1"/></symbol>
+  <symbol id="tune" viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="cube" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/></symbol>
+  <symbol id="shield" viewBox="0 0 24 24"><path d="M12 2 3.5 5v6q0 7 8.5 11 8.5-4 8.5-11V5zM8.5 12l2.5 2.5 5-5"/></symbol>
+  <symbol id="bolt" viewBox="0 0 24 24"><path d="m14 2-11 12h8l-1 8 11-12h-8z"/></symbol>
+  <symbol id="activity" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+  <symbol id="link" viewBox="0 0 24 24"><path d="m9 15 6-6m-5-2 2-2a5 5 0 1 1 7 7l-2 2m-3 3-2 2a5 5 0 1 1-7-7l2-2"/></symbol>
+  <symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15m-9 4v7m4-7v7"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="M6 4v16l14-8z"/></symbol>
+  <symbol id="stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
+  <symbol id="clockIcon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="searchIcon" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+</svg>
+<header>
+  <div class="bar wrap">
+    <div class="brand" aria-label="Sniper Ultra Fusion">
+      <svg viewBox="0 0 36 36" aria-hidden="true"><path fill="#c4b6ff" d="M2 13 12 3h23l-9 10z"/><path fill="#9674ff" d="M2 25 11 16h16l-9 9z"/><path fill="#7451eb" d="M2 34v-9h9z"/></svg>
+      Fusion
     </div>
-  </div>
-  <div class="stats-bar">
-    <span class="stat"><span class="stat-dot" id="statusDot"></span><span id="statusText">desconectado</span></span>
-    <span class="stat"><span class="stat-label">wallets</span> <span id="walletCount">0</span></span>
-    <span class="stat"><span class="stat-label">proxies</span> <span id="proxyCount">0</span></span>
-    <span class="stat clock" id="clock">--:--:--</span>
+    <nav aria-label="Panel">
+      <a href="#card-mint" aria-current="page"><svg class="icon"><use href="#layers"/></svg>Mint</a>
+      <button data-open="card-wallets"><svg class="icon"><use href="#wallet"/></svg>Wallets <span id="walletCount">0</span></button>
+      <button data-open="card-network"><svg class="icon"><use href="#tune"/></svg>Conexiones</button>
+    </nav>
+    <div class="system">
+      <span class="connection"><i id="statusDot"></i><span id="statusText">Sin conexión</span></span>
+      <span class="time"><svg class="icon"><use href="#clockIcon"/></svg><time id="clock">--:--:--</time></span>
+    </div>
   </div>
 </header>
-
-<main class="grid">
-
-  <!-- COLUMNA IZQUIERDA -->
-  <section class="col col-left">
-
-    <div class="card" id="card-network">
-      <div class="card-head">
-        <h2>01 · Red</h2>
-        <span class="pill" id="chainIdPill">—</span>
-      </div>
-      <div class="network-grid" id="networkGrid"></div>
-      <div class="field-row small">
-        <label>RPC personalizado (opcional)</label>
-        <input type="text" id="rpcInput" placeholder="https://... o deja vacío">
-      </div>
-      <button class="btn btn-primary btn-sm" id="btnConnectNetwork">🔌 Conectar</button>
-      <div class="status-line" id="networkStatus">Sin conectar</div>
+<main class="wrap">
+  <div class="heading">
+    <div class="title-group">
+      <h1>Nuevo mint</h1>
+      <span id="executionState" role="status">Simulación</span>
     </div>
-
-    <div class="card" id="card-proxies">
-      <div class="card-head">
-        <h2>02 · Proxies (rotación IP real)</h2>
-        <span class="pill" id="proxyCountPill">0 proxies</span>
+    <div class="strategy">
+      <label for="modeGrid">Modo</label>
+      <div class="select-box">
+        <svg class="icon"><use href="#bolt"/></svg>
+        <select id="modeGrid" aria-describedby="modeDescription"></select>
+        <svg class="icon"><use href="#arrow"/></svg>
       </div>
-      <textarea id="proxyList" rows="3" placeholder="http://ip:port
-http://user:pass@ip:port
-socks5://ip:port"></textarea>
-      <div class="btn-row">
-        <button class="btn btn-primary btn-sm" id="btnLoadProxies">Cargar Proxies</button>
-        <button class="btn btn-ghost btn-sm" id="btnClearProxies">Vaciar</button>
-      </div>
-      <div class="hint">Al correr en Node, los proxies SÍ rotan la IP real (undici + agents).</div>
     </div>
-
-    <div class="card" id="card-wallets">
-      <div class="card-head">
-        <h2>03 · Wallets</h2>
-        <span class="pill" id="walletCountPill">0 wallets</span>
-      </div>
-
-      <textarea id="privateKeys" rows="5" placeholder="Private keys (una por línea):
-0x...
-0x..."></textarea>
-
-      <div class="btn-row">
-        <button class="btn btn-primary btn-sm" id="btnLoadWallets">Cargar al servidor</button>
-        <button class="btn btn-ghost btn-sm" id="btnCheckBalances">Balances</button>
-        <button class="btn btn-ghost btn-sm" id="btnClearWallets">Limpiar</button>
-      </div>
-
-      <div class="wallet-list" id="walletList"></div>
-
-      <div class="btn-row">
-        <button class="btn btn-primary btn-sm" id="btnSaveStorage">💾 Guardar cifrado (navegador)</button>
-        <button class="btn btn-ghost btn-sm" id="btnLoadStorage">📂 Cargar de storage</button>
-      </div>
-      <div class="hint">El cifrado AES-GCM + PBKDF2 vive en tu navegador, no en el servidor.</div>
-    </div>
-
-  </section>
-
-  <!-- COLUMNA CENTRAL -->
-  <section class="col col-center">
-
-    <div class="card" id="card-mint">
-      <div class="card-head">
-        <h2>04 · Configuración Mint</h2>
-        <span class="pill pill-dim" id="modeIndicator">listo</span>
-      </div>
-
-      <div class="field-row">
-        <label>URL de la página de mint (auto-scrape)</label>
-        <input type="text" id="launchpadUrl" placeholder="https://opensea.io/collection/... o cualquier página">
-        <button class="btn btn-ghost btn-sm" id="btnScrape" style="margin-top:6px;">🔍 Analizar URL</button>
-      </div>
-
-      <div class="field-row-inline">
-        <div class="field-row">
-          <label>Cantidad por wallet</label>
-          <input type="number" id="quantity" min="1" max="100" value="1">
-        </div>
-        <div class="field-row">
-          <label>Precio por mint (0 = auto)</label>
-          <input type="number" id="manualPrice" step="0.0001" min="0" value="0" placeholder="0 = auto-scrape">
+  </div>
+  <div class="workspace">
+    <section class="panel setup" id="card-mint" aria-label="Configuración del mint">
+      <p id="modeDescription" hidden></p>
+      <div class="row">
+        <label for="manualContract">Contrato NFT</label>
+        <div class="inline">
+          <button class="link" id="discover" hidden><svg class="icon"><use href="#searchIcon"/></svg>Aperturas</button>
+          <button class="link" id="toggleUrl" aria-expanded="false" aria-controls="urlRow"><svg class="icon"><use href="#link"/></svg><span>Usar URL</span></button>
         </div>
       </div>
-
-      <div class="field-row">
-        <label>Contrato NFT (auto si se detecta)</label>
-        <input type="text" id="manualContract" placeholder="0x... (opcional si el scrape lo encuentra)">
+      <div id="urlRow" hidden>
+        <div class="inline">
+          <input id="launchpadUrl" type="url" placeholder="https://…" aria-label="URL de mint" autocomplete="off">
+          <button class="btn" id="btnScrape">Analizar</button>
+        </div>
       </div>
-
-      <details class="advanced-box">
-        <summary>🔐 Parámetros avanzados (Allowlist / Signature / Merkle)</summary>
-        <div class="field-row-inline">
-          <div class="field-row">
-            <label>Salt</label>
-            <input type="text" id="manualSalt" placeholder="0x...">
-          </div>
-          <div class="field-row">
-            <label>Signature</label>
-            <input type="text" id="manualSignature" placeholder="0x...">
-          </div>
-        </div>
-        <div class="field-row-inline">
-          <div class="field-row">
-            <label>Merkle Proof (coma separados)</label>
-            <input type="text" id="manualProof" placeholder="0x..., 0x...">
-          </div>
-          <div class="field-row">
-            <label>Límite por wallet</label>
-            <input type="number" id="manualLimit" value="0">
+      <div class="control">
+        <svg class="icon"><use href="#cube"/></svg>
+        <input id="manualContract" placeholder="0x… Dirección del contrato" spellcheck="false" autocomplete="off" aria-describedby="mintHint">
+      </div>
+      <p class="hint" id="mintHint">Usá la dirección del contrato ERC-721 en la red elegida.</p>
+      <div class="pair">
+        <div>
+          <label for="quantity">Cantidad por wallet</label>
+          <div class="stepper">
+            <button id="minus" aria-label="Restar uno">−</button>
+            <input type="number" id="quantity" min="1" max="100" value="1">
+            <button id="plus" aria-label="Sumar uno">+</button>
           </div>
         </div>
-        <div class="field-row">
-          <label>Timestamp</label>
-          <input type="number" id="manualTimestamp" value="0">
+        <div>
+          <label for="manualPrice">Máximo por NFT</label>
+          <div class="control price">
+            <input type="text" inputmode="decimal" id="manualPrice" value="0" aria-describedby="priceHint">
+            <span id="currency"></span>
+          </div>
+        </div>
+      </div>
+      <p class="hint" id="priceHint">Con precio 0 solo se permiten mints gratuitos. El gas se cobra aparte.</p>
+      <div id="budgetRow" hidden>
+        <label for="budget">Presupuesto con gas de ejecución <span id="budgetCurrency"></span></label>
+        <input id="budget" type="text" inputmode="decimal" placeholder="Máximo entre todas las wallets" autocomplete="off">
+        <label for="sessionLimit">Límite acumulado de esta red</label>
+        <input id="sessionLimit" inputmode="decimal" placeholder="Por defecto, el presupuesto del lote" autocomplete="off" aria-describedby="remaining">
+        <p class="hint" id="remaining"></p>
+        <p class="hint">Algunas redes cobran cargos adicionales, como los datos de L1, fuera de este límite.</p>
+      </div>
+      <div class="row addresses">
+        <label for="previewAddresses">Direcciones públicas</label>
+        <span class="meta" id="addressCount">0 direcciones</span>
+      </div>
+      <textarea id="previewAddresses" rows="3" spellcheck="false" autocomplete="off" placeholder="0x… Una dirección por línea" aria-describedby="addressHint"></textarea>
+      <p class="hint" id="addressHint">Solo para simular por contrato. No pegues claves privadas.</p>
+      <details class="advanced">
+        <summary><svg class="icon"><use href="#tune"/></svg>Parámetros avanzados<svg class="icon chevron"><use href="#arrow"/></svg></summary>
+        <div class="pair">
+          <div><label for="manualSalt">Salt</label><input id="manualSalt" placeholder="0x…"></div>
+          <div><label for="manualSignature">Firma</label><input id="manualSignature" placeholder="0x…"></div>
+          <div><label for="manualProof">Prueba Merkle</label><input id="manualProof" placeholder="0x…, 0x…"></div>
+          <div><label for="manualLimit">Límite por wallet</label><input type="number" id="manualLimit" value="0"></div>
+          <div><label for="manualTimestamp">Timestamp</label><input type="number" id="manualTimestamp" value="0"></div>
         </div>
       </details>
-
-      <div class="mode-grid" id="modeGrid"></div>
-
-      <div class="btn-row main-actions">
-        <button class="btn btn-danger btn-lg" id="btnStart">▶ INICIAR</button>
-        <button class="btn btn-ghost btn-lg" id="btnStop" disabled>■ DETENER</button>
+      <label class="preview-option">
+        <svg class="icon"><use href="#shield"/></svg>
+        <span>Solo simular<small id="previewHint">Sin firmar ni enviar transacciones.</small></span>
+        <input type="checkbox" role="switch" id="preview" checked aria-label="Solo simular">
+      </label>
+      <div id="mintFeedback" role="status" tabindex="-1"></div>
+      <section id="preparation" hidden aria-label="Preparación del lote">
+        <strong id="preparedCount"></strong>
+        <ul id="preparedRows"></ul>
+      </section>
+      <button class="link" id="lastReport" hidden></button>
+      <div class="actions">
+        <button class="btn" id="preflight" hidden>Comprobar preparación</button>
+        <button class="btn primary" id="btnStart" disabled><svg class="icon"><use href="#play"/></svg><span>Simular mint</span></button>
+        <button class="btn" id="btnStop" disabled><svg class="icon"><use href="#stop"/></svg>Detener</button>
       </div>
-
-      <div class="hint" style="margin-top: 10px; text-align: center;">
-        👁️ MONITOR espera hasta abrir · 🔥 INSTANT ataca sin esperar · 🧬 MIRROR replica el primer mint del mempool
-      </div>
-    </div>
-
-  </section>
-
-  <!-- COLUMNA DERECHA -->
-  <section class="col col-right">
-    <div class="card terminal-card">
-      <div class="card-head">
-        <h2>05 · Terminal (en vivo · SSE)</h2>
-        <button class="btn btn-ghost btn-sm" id="btnClearTerm">Limpiar</button>
-      </div>
-      <div class="terminal" id="terminal"></div>
-    </div>
-  </section>
-
+    </section>
+    <aside>
+      <section class="panel review" aria-label="Resumen">
+        <button class="network" data-open="card-network" aria-label="Cambiar red">
+          <span class="meta">Red activa</span>
+          <strong><span id="networkName">Sin conexión</span><svg class="icon"><use href="#arrow"/></svg></strong>
+          <span id="chainIdPill">Elegí una red</span><span id="latency" title="Tiempo de lectura del bloque al conectar"></span>
+        </button>
+        <dl>
+          <div><dt>Wallets</dt><dd id="batchCount">0</dd></div>
+          <div><dt>NFT en total</dt><dd id="nftCount">0</dd></div>
+          <div><dt>Máximo sin gas</dt><dd id="batchPrice">—</dd></div>
+        </dl>
+      </section>
+      <section class="panel activity">
+        <div class="row">
+          <h2><svg class="icon"><use href="#activity"/></svg>Actividad</h2>
+          <span id="modeIndicator">Listo</span>
+          <button class="link" id="history"><svg class="icon"><use href="#clockIcon"/></svg>Historial</button>
+          <button id="btnClearTerm" aria-label="Limpiar actividad" title="Limpiar actividad"><svg class="icon"><use href="#trash"/></svg></button>
+        </div>
+        <div class="terminal" id="terminal" role="log" aria-label="Actividad del bot" tabindex="0"></div>
+      </section>
+    </aside>
+  </div>
 </main>
-
+<dialog id="access" aria-labelledby="accessTitle">
+  <form id="accessForm" autocomplete="off">
+    <h2 id="accessTitle">Abrir el panel local</h2>
+    <label for="accessToken">Token del panel</label>
+    <input type="password" id="accessToken" required autofocus autocomplete="off" aria-describedby="accessHint accessError">
+    <p class="hint" id="accessHint">Usá el token de la terminal o el que configuraste en PANEL_TOKEN. Nunca ingreses la clave de una wallet aquí.</p>
+    <p class="dialog-note" role="alert" id="accessError"></p>
+    <div class="btn-row"><button class="btn primary" id="accessSubmit">Entrar</button></div>
+  </form>
+</dialog>
+<dialog id="radar" aria-labelledby="radarTitle">
+  <div class="row"><h2 id="radarTitle">Aperturas recientes</h2><button data-close aria-label="Cerrar"><svg class="icon"><use href="#close"/></svg></button></div>
+  <p class="hint">WhitelistTestNFT en Monad Testnet. Al elegir un contrato se activa la simulación. El permiso de cada wallet se comprueba al simular.</p>
+  <p id="scanStatus" role="status"></p>
+  <div id="opportunities"></div>
+  <button class="btn" id="scanAgain">Actualizar</button>
+</dialog>
+<dialog id="paper" aria-labelledby="paperTitle">
+  <div class="row"><h2 id="paperTitle">Simulaciones</h2><button data-close aria-label="Cerrar"><svg class="icon"><use href="#close"/></svg></button></div>
+  <select id="paperList" aria-label="Simulación guardada" hidden></select>
+  <p role="status" id="paperStatus"></p>
+  <div id="paperDetail" hidden>
+    <p class="hint" id="paperContract"></p>
+    <ul id="checks"></ul>
+    <dl id="totals"></dl>
+    <details id="walletDetails">
+      <summary>Resultado por wallet<svg class="icon chevron"><use href="#arrow"/></svg></summary>
+      <div id="outcomes"></div>
+    </details>
+    <div id="scenario">
+      <label for="netSale">Reventa neta hipotética por NFT <span id="saleCurrency"></span></label>
+      <div class="inline">
+        <input id="netSale" inputmode="decimal" placeholder="Después de comisiones">
+        <button class="btn" id="replay">Calcular</button>
+      </div>
+      <p class="hint">Usa el coste máximo de esta simulación. No consulta precios de mercado ni ejecuta operaciones.</p>
+      <p id="margin" role="status"></p>
+    </div>
+  </div>
+</dialog>
+<dialog id="card-network" aria-labelledby="networkTitle">
+  <div class="row"><h2 id="networkTitle">Conexiones</h2><button data-close aria-label="Cerrar"><svg class="icon"><use href="#close"/></svg></button></div>
+  <label for="networkToggle" id="networkLabel">Red EVM</label>
+  <select id="networkGrid" hidden></select>
+  <button id="networkToggle" aria-expanded="false" aria-controls="networkPicker" aria-labelledby="networkLabel networkChoice">
+    <span id="networkChoice"></span><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg>
+  </button>
+  <div id="networkPicker" hidden>
+    <input id="networkSearch" type="search" aria-label="Buscar red por nombre o ID" placeholder="Buscar por nombre o ID" autocomplete="off" spellcheck="false">
+    <div id="networkResults" role="group" aria-label="Redes disponibles"></div>
+    <p class="hint" id="noNetworks" role="status" hidden>Sin resultados. Probá con otro nombre o ID.</p>
+  </div>
+  <div id="networkSettings">
+  <div id="customNetwork" hidden>
+    <div class="pair">
+      <div>
+        <label for="customChain">Chain ID</label>
+        <input id="customChain" inputmode="numeric" placeholder="Ej. 100" autocomplete="off">
+      </div>
+      <div>
+        <label for="customCurrency">Moneda nativa</label>
+        <input id="customCurrency" maxlength="12" placeholder="Ej. xDAI" autocomplete="off" spellcheck="false">
+      </div>
+    </div>
+    <p class="hint">Para redes con 18 decimales. El bot comprueba que el RPC responda con el Chain ID indicado.</p>
+  </div>
+  <label for="rpcInput" id="rpcLabel">RPC personalizado (opcional)</label>
+  <input type="password" id="rpcInput" inputmode="url" placeholder="https://…" autocomplete="off" spellcheck="false">
+  <label for="backupRpc">Segundo RPC (opcional)</label>
+  <input type="password" id="backupRpc" inputmode="url" placeholder="https://…" autocomplete="off" spellcheck="false">
+  <p class="hint">Al conectar, se elige el nodo más rápido entre los que están al día.</p>
+  <p class="dialog-note" role="alert"></p>
+  <div class="btn-row"><button class="btn primary" id="btnConnectNetwork">Conectar</button><span role="status" id="networkStatus">Sin conectar</span></div>
+  </div>
+  <details id="card-proxies">
+    <summary>Proxies <span id="proxyCountPill">0 proxies</span><svg class="icon chevron"><use href="#arrow"/></svg></summary>
+    <label for="proxyList">Un proxy por línea</label>
+    <textarea id="proxyList" rows="3" placeholder="http://ip:port&#10;http://user:pass@ip:port&#10;socks5://ip:port" autocomplete="off"></textarea>
+    <div class="btn-row"><button class="btn" id="btnLoadProxies">Cargar proxies</button><button class="btn" id="btnClearProxies">Vaciar</button></div>
+  </details>
+</dialog>
+<dialog id="card-wallets" aria-labelledby="walletTitle">
+  <div class="row"><h2 id="walletTitle">Wallets con firma</h2><button data-close aria-label="Cerrar"><svg class="icon"><use href="#close"/></svg></button></div>
+  <span id="walletCountPill">0 wallets</span>
+  <div class="wallet-list" id="walletList"></div>
+  <div class="btn-row"><button class="btn" id="btnCheckBalances">Ver saldos</button><button class="btn" id="btnClearWallets">Limpiar</button></div>
+  <p class="hint">Para simular por contrato solo necesitás las direcciones públicas en el panel de mint.</p>
+  <details>
+    <summary>Importar wallets<svg class="icon chevron"><use href="#arrow"/></svg></summary>
+    <label for="privateKeys">Claves privadas, una por línea</label>
+    <textarea id="privateKeys" rows="3" autocomplete="off" spellcheck="false" placeholder="0x…"></textarea>
+    <div class="btn-row"><button class="btn primary" id="btnLoadWallets">Cargar al servidor</button><button class="btn" id="btnSaveStorage">Guardar cifradas</button></div>
+    <p class="hint">El cifrado AES-GCM se aplica al guardado en el navegador.</p>
+  </details>
+  <button class="btn" id="btnLoadStorage">Abrir wallets cifradas</button>
+  <p class="dialog-note" role="status"></p>
+</dialog>
 <script src="vendor/ethers.umd.min.js"></script>
 <script src="app.js"></script>
 </body>

@@ -19,14 +19,17 @@ const SETTINGS_KEY = 'sniper.fusion.settings.v1';
 const $ = (id) => document.getElementById(id);
 const terminalEl = $('terminal');
 
-function ts() { return new Date().toLocaleTimeString(); }
+function ts() { return new Date().toTimeString().slice(0, 8); }
 
 function log(msg, cls = 'plain') {
   const line = document.createElement('div');
   line.className = 'ln ln-' + cls;
-  line.innerHTML = `<span class="ln-time">[${ts()}]</span> ${escapeHtml(msg)}`;
+  const text = String(msg).replace(/^\s*(?:\p{Extended_Pictographic}|[✓⚠])\uFE0F?\s*/u, '');
+  line.innerHTML = `<time>${ts()}</time><span>${escapeHtml(text)}</span>`;
   terminalEl.appendChild(line);
   terminalEl.scrollTop = terminalEl.scrollHeight;
+  const note = document.querySelector('dialog[open] .dialog-note');
+  if (note && ['err', 'warn'].includes(cls)) note.textContent = text;
 }
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c => ({
@@ -35,10 +38,21 @@ function escapeHtml(s) {
 }
 function short(a) { return a ? `${a.slice(0, 6)}...${a.slice(-4)}` : '—'; }
 
+function setRunning(running, preview) {
+  state.running = running;
+  state.activePreview = preview;
+  $('btnStart').disabled = running;
+  $('btnStop').disabled = !running;
+  for (const el of document.querySelectorAll('#card-mint > :not(.actions):not(#mintFeedback), .strategy, .network')) {
+    el.inert = running;
+  }
+  $('preview').dispatchEvent(new Event('change'));
+}
+
 function setMode(text, live) {
   const el = $('modeIndicator');
   el.textContent = text;
-  el.className = 'pill ' + (live ? 'pill-live' : 'pill-dim');
+  el.classList.toggle('live', live);
 }
 
 function playSound() {
@@ -56,13 +70,14 @@ function playSound() {
 let panelAuth;
 const api = {
   async get(path) {
-    const r = await fetch(path, {headers:{Authorization:panelAuth}});
+    const r = await fetch(path, { headers: { Authorization: panelAuth }, redirect: 'error' });
     return r.json();
   },
   async post(path, body = {}) {
     const r = await fetch(path, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization:panelAuth },
+      headers: { 'Content-Type': 'application/json', Authorization: panelAuth },
+      redirect: 'error',
       body: JSON.stringify(body)
     });
     return r.json();
@@ -75,62 +90,309 @@ const state = {
   currentNetwork: null,
   wallets: [],          // [{index, address}]
   proxies: { count: 0, live: 0, dead: 0 },
-  mode: 'monitor',
+  mode: 'auto',
   running: false
 };
 
 const MODES = [
-  { id: 'monitor',     title: '👁️ MONITOR',       desc: 'Espera hasta que el mint abra, luego ejecuta.' },
-  { id: 'informative', title: '📋 INFORMATIVO',   desc: 'Muestra info + balances + pide confirmación.' },
-  { id: 'ultra-fast',  title: '⚡ ULTRA-FAST',    desc: 'Simula + mintea paralelo hasta 15 wallets.' },
-  { id: 'instant',     title: '🔥 INSTANT',       desc: 'Gas boost 2x/2.5x, paralelo masivo, sin confirmación.' },
-  { id: 'mirror',      title: '🧬 MIRROR MINT',   desc: 'Escucha primer mint (mempool) y replica calldata.' }
+  { id: 'auto',        title: 'Automático',  desc: 'Verifica el contrato ERC-721 en la red elegida antes de actuar.' },
+  { id: 'watch',       title: 'Vigilar',     desc: 'Espera la apertura y simula una vez, sin firmar. Hasta 360 comprobaciones.' },
+  { id: 'monitor',     title: 'Monitor',     desc: 'Espera hasta que abra la venta para ejecutar el mint.' },
+  { id: 'informative', title: 'Informativo', desc: 'Comprueba la venta y el saldo de cada wallet.' },
+  { id: 'ultra-fast',  title: 'Ultra Fast',  desc: 'Procesa en paralelo las wallets autorizadas.' },
+  { id: 'instant',     title: 'Instant',     desc: 'Duplica la tarifa estimada de gas dentro del límite de la red.' },
+  { id: 'mirror',      title: 'Mirror Mint', desc: 'Espera un mint confirmado y simula con cada wallet.' }
 ];
 
 // ---------- Render ----------
 function renderNetworks() {
   const grid = $('networkGrid');
-  grid.innerHTML = '';
-  state.networks.forEach(n => {
-    const card = document.createElement('div');
-    card.className = 'net-card' + (state.currentNetwork?.key === n.key ? ' active' : '');
-    card.style.setProperty('--dot-color', n.dot);
-    card.innerHTML = `
-      <div>
-        <div class="net-name">${n.name}</div>
-        <div class="net-meta">chainId ${n.chainId}</div>
-      </div>
-      <div class="net-dot"></div>
-    `;
-    card.addEventListener('click', () => {
-      state.currentNetwork = { ...state.currentNetwork, key: n.key };
-      document.querySelectorAll('.net-card').forEach(c => c.classList.remove('active'));
-      card.classList.add('active');
-    });
-    grid.appendChild(card);
-  });
+  grid.replaceChildren(...state.networks.map(n => new Option(
+    n.key === 'custom' ? 'Otra red EVM…' : `${n.name} · ${n.chainId}`, n.key)));
+  grid.value = state.currentNetwork?.key || 'monad-testnet';
+  grid.onchange = networkFields;
+}
+
+function filterNetworks() {
+  const grid = $('networkGrid');
+  const query = $('networkSearch').value.trim().toLowerCase();
+  const results = $('networkResults');
+  const matches = [...grid.options].filter(option => option.text.toLowerCase().includes(query));
+  results.replaceChildren(...matches.map(option => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = option.text;
+    if (option.selected) button.setAttribute('aria-current', 'true');
+    button.onclick = () => {
+      if (grid.value !== option.value) {
+        grid.value = option.value;
+        networkFields();
+      }
+      toggleNetworks(false);
+    };
+    return button;
+  }));
+  results.scrollTop = 0;
+  $('noNetworks').hidden = matches.length !== 0;
+}
+
+function toggleNetworks(open) {
+  $('networkToggle').setAttribute('aria-expanded', String(open));
+  $('networkPicker').hidden = !open;
+  $('networkSettings').hidden = open;
+  $('card-proxies').hidden = open;
+  if (open) {
+    $('networkSearch').value = '';
+    filterNetworks();
+    $('networkSearch').focus();
+  } else if ($('card-network').open) {
+    $('networkToggle').focus();
+  }
+}
+
+function networkFields() {
+  $('networkChoice').textContent = $('networkGrid').selectedOptions[0]?.text || 'Elegir red';
+  const custom = $('networkGrid').value === 'custom';
+  $('customNetwork').hidden = !custom;
+  $('rpcInput').value = '';
+  $('backupRpc').value = '';
+  $('rpcLabel').textContent = custom ? 'RPC de la red' : 'RPC personalizado (opcional)';
+  $('card-network').querySelector('.dialog-note').textContent = '';
+  $('networkStatus').textContent = state.currentNetwork ? `Conectado a ${state.currentNetwork.name}` : 'Sin conectar';
+}
+
+function displayLimit(limit) {
+  if (limit && limit.chainId !== state.currentNetwork?.chainId) return;
+  state.limit = limit;
+  $('sessionLimit').readOnly = !!limit;
+  $('sessionLimit').value = limit ? ethers.formatEther(limit.limitWei) : '';
+  $('remaining').textContent = limit
+    ? `Disponible para nuevos lotes: ${amount(limit.remainingWei, state.currentNetwork.currency)}. Se reserva el máximo antes de firmar.`
+    : 'Se fija al iniciar la primera firma y dura hasta reiniciar el servidor.';
+}
+
+function showPreparation(report) {
+  const ready = report.rows.filter(row => row.status === 'ok').length;
+  $('preparedCount').textContent = `${ready} de ${report.rows.length} con simulación correcta`;
+  $('preparedRows').replaceChildren(...report.rows.map(row => {
+    const item = document.createElement('li');
+    const wallet = document.createElement('code');
+    const detail = document.createElement('span');
+    item.dataset.status = row.status;
+    wallet.textContent = row.wallet;
+    detail.textContent = row.status === 'ok' && row.maxGasWei != null && row.valueWei != null
+      ? `Simulada · hasta ${amount(BigInt(row.valueWei) + BigInt(row.maxGasWei), report.currency)}`
+      : row.detail;
+    item.append(wallet, detail);
+    return item;
+  }));
+  $('preparation').hidden = !report.rows.length;
+}
+
+function showNetwork(network) {
+  if (state.currentNetwork && (state.currentNetwork.chainId !== network.chainId ||
+      state.currentNetwork.currency !== network.currency)) {
+    if (!$('urlRow').hidden) $('toggleUrl').click();
+    for (const field of ['manualContract', 'launchpadUrl', 'manualSalt', 'manualSignature', 'manualProof',
+      'manualLimit', 'manualTimestamp', 'previewAddresses']) $(field).value = '';
+    $('quantity').value = '1';
+    $('manualPrice').value = '0';
+    $('mintFeedback').replaceChildren();
+    $('lastReport').hidden = true;
+    renderWallets();
+    $('radar').close();
+  }
+  if (state.currentNetwork) {
+    $('budget').value = '';
+    $('preview').checked = true;
+    $('preview').dispatchEvent(new Event('change'));
+  }
+  state.currentNetwork = state.networks.find(n => n.key === network.key && n.chainId === network.chainId) || network;
+  displayLimit(network.sessionLimit);
+  $('preparation').hidden = true;
+  $('mintHint').textContent = network.chainId === 10143
+    ? 'En Monad Testnet usá solo el contrato WhitelistTestNFT.'
+    : 'ERC-721 con precio, apertura y permisos verificables en esta red.';
+  $('toggleUrl').hidden = network.key === 'custom';
+  if (network.key === 'custom') {
+    $('customChain').value = network.chainId;
+    $('customCurrency').value = network.currency;
+  }
+  $('discover').hidden = network.chainId !== 10143;
+  $('budgetCurrency').textContent = `(${state.currentNetwork.currency || ''})`;
+  $('networkGrid').value = network.key;
+  networkFields();
+  $('networkName').textContent = network.name;
+  $('chainIdPill').textContent = `Chain ID ${network.chainId}`;
+  $('latency').textContent = Number.isFinite(network.rpcMs) ? ` · ${network.rpcMs} ms` : '';
+  $('networkStatus').textContent = `Conectado a ${network.name}`;
+  setStatus('Conectado', true);
+  updateSummary();
 }
 
 function renderModes() {
   const grid = $('modeGrid');
-  grid.innerHTML = '';
-  MODES.forEach(m => {
-    const card = document.createElement('div');
-    card.className = 'mode-card' + (state.mode === m.id ? ' active' : '');
-    card.innerHTML = `
-      <div class="mode-title">${m.title}</div>
-      <div class="mode-desc">${m.desc}</div>
-    `;
-    card.addEventListener('click', () => {
-      state.mode = m.id;
-      document.querySelectorAll('.mode-card').forEach(c => c.classList.remove('active'));
-      card.classList.add('active');
-    });
-    grid.appendChild(card);
-  });
+  grid.replaceChildren(...MODES.map(m => new Option(m.title, m.id)));
+  grid.value = MODES.find(m => m.id === state.mode)?.id || 'auto';
+  grid.onchange = () => {
+    state.mode = grid.value;
+    const mode = MODES[grid.selectedIndex];
+    $('modeDescription').textContent = grid.title = mode.desc;
+    $('modeDescription').hidden = mode.id === 'auto';
+  };
+  grid.onchange();
+}
+
+const amount = (wei, unit) => `${ethers.formatEther(wei).replace(/\.0$/, '')} ${unit}`;
+
+let scanTimer;
+async function scanOpenings() {
+  clearTimeout(scanTimer);
+  const button = $('scanAgain');
+  if (button.disabled) return;
+  const quantity = Number($('quantity').value);
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) {
+    return mintError('Revisá la cantidad por wallet antes de buscar aperturas.', 'quantity');
+  }
+  if (!$('radar').open) $('radar').showModal();
+  $('opportunities').replaceChildren();
+  $('scanStatus').textContent = 'Comprobando los últimos 100 bloques…';
+  button.disabled = true;
+  try {
+    const scan = await api.post('/api/discovery', { chainId: state.currentNetwork?.chainId, quantity });
+    if (!scan.ok) throw new Error(scan.error);
+    if (!$('radar').open || state.currentNetwork?.chainId !== scan.chainId) return;
+    $('scanStatus').textContent = `Bloques ${scan.fromBlock}–${scan.toBlock}: ${scan.matches.length} aperturas verificadas.` +
+      (scan.unverified ? ` Sin verificar: ${scan.unverified}.` : '') +
+      (scan.truncated ? ' Se revisaron los 10 eventos más recientes.' : '');
+    if (!scan.matches.length) {
+      $('scanStatus').textContent += ' Nueva búsqueda en 20 segundos mientras esta ventana esté abierta.';
+      scanTimer = setTimeout(() => { if ($('radar').open) scanOpenings(); }, 20000);
+    }
+    for (const item of scan.matches) {
+      const choice = document.createElement('button');
+      choice.title = item.address;
+      choice.textContent = `${short(item.address)} · ${amount(item.unitWei, 'MON')} · ${item.remaining} disponibles`;
+      choice.addEventListener('click', () => {
+        if (state.currentNetwork?.chainId !== scan.chainId) return;
+        if (!$('urlRow').hidden) $('toggleUrl').click();
+        $('manualContract').value = item.address;
+        $('manualPrice').value = '0';
+        $('budget').value = '';
+        $('modeGrid').value = 'auto';
+        $('preview').checked = true;
+        $('modeGrid').dispatchEvent(new Event('change'));
+        $('radar').close();
+        $('manualContract').focus();
+        $('mintFeedback').className = '';
+        $('mintFeedback').textContent = `Precio observado: ${amount(item.unitWei, 'MON')}. ` +
+          (BigInt(item.unitWei) ? 'Indicá tu máximo por NFT para simular.' : 'Listo para comprobar las wallets.');
+      });
+      $('opportunities').append(choice);
+    }
+  } catch (err) {
+    $('scanStatus').textContent = err.message || 'No se pudo consultar la red.';
+  } finally { button.disabled = false; }
+}
+
+function renderReport(report) {
+  const money = wei => amount(wei, report.currency);
+  $('paperDetail').hidden = false;
+  $('paperStatus').dataset.risk = report.risk;
+  $('paperStatus').textContent = { blocked: 'Bloqueado', review: 'Requiere revisión', simulated: 'Simulación correcta' }[report.risk];
+  const address = report.contract || 'Sin contrato verificado';
+  $('paperContract').replaceChildren(address.slice(0, 22), document.createElement('wbr'),
+    `${address.slice(22)}\nRed ${report.chainId} · ${report.quantity} por wallet`);
+  $('checks').replaceChildren(...report.checks.map(text => {
+    const li = document.createElement('li');
+    li.textContent = text;
+    return li;
+  }));
+  const totals = [['NFT simulados', report.nfts]];
+  if (report.nfts) totals.push(['Precio del lote', money(report.valueWei)],
+    ['Gas estimado a tarifa máxima', money(report.estimatedGasWei)],
+    ['Gas máximo', money(report.maxGasWei)],
+    ['Equilibrio neto por NFT', money(report.breakEvenWei)],
+    ['Máximo con gas de ejecución', money(report.maxTotalWei)]);
+  $('totals').replaceChildren(...totals.map(([name, value]) => {
+    const row = document.createElement('div');
+    const dt = document.createElement('dt'), dd = document.createElement('dd');
+    dt.textContent = name;
+    dd.textContent = value;
+    row.append(dt, dd);
+    return row;
+  }));
+  $('walletDetails').hidden = !report.rows.length;
+  $('walletDetails').open = report.risk !== 'simulated';
+  $('outcomes').replaceChildren(...report.rows.map(item => {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const label = document.createElement('strong'), detail = document.createElement('span');
+    label.textContent = item.wallet;
+    detail.textContent = item.detail;
+    row.append(label, detail);
+    return row;
+  }));
+  $('scenario').hidden = !report.nfts;
+  $('saleCurrency').textContent = `(${report.currency})`;
+  $('netSale').value = '';
+  $('margin').textContent = '';
+  let attempt = 0;
+  $('replay').onclick = async () => {
+    const netSale = $('netSale').value.trim();
+    const current = ++attempt;
+    const r = await api.post('/api/paper/scenario', { id: report.id, netSale })
+      .catch(() => ({ error: 'No se pudo calcular el escenario.' }));
+    if (current !== attempt || $('paperList').value !== report.id || netSale !== $('netSale').value.trim()) return;
+    $('margin').textContent = r.ok ? `Margen hipotético con gas máximo: ${money(r.scenario.marginWei)}` : r.error;
+  };
+}
+
+async function showHistory(latest) {
+  const list = $('paperList');
+  $('paperDetail').hidden = list.hidden = true;
+  $('paperStatus').removeAttribute('data-risk');
+  $('paperStatus').textContent = 'Cargando simulaciones…';
+  $('paper').showModal();
+  const data = await api.get('/api/paper').catch(() => ({ error: 'No se pudo abrir el historial.' }));
+  const records = data.records || [];
+  if (latest && !records.some(r => r.id === latest.id)) records.unshift(latest);
+  if (!records.length) {
+    $('paperStatus').textContent = data.error || 'Todavía no hay simulaciones guardadas.';
+    return;
+  }
+  list.replaceChildren(...records.map(r => new Option(
+    `${new Date(r.at).toLocaleString('es-NI', { dateStyle: 'short', timeStyle: 'short', hour12: false })} · ${short(r.contract)}`, r.id)));
+  if (latest) list.value = latest.id;
+  list.hidden = false;
+  list.onchange = () => renderReport(records[list.selectedIndex]);
+  list.onchange();
+}
+
+function updateSummary() {
+  const addresses = $('previewAddresses').value.trim().split(/\s+/).filter(Boolean).length;
+  const count = addresses || state.wallets.length;
+  const qty = Number($('quantity').value);
+  const valid = Number.isInteger(qty) && qty >= 1 && qty <= 100;
+  const currency = state.currentNetwork?.currency || '';
+  const price = $('manualPrice').value.trim();
+  $('addressCount').textContent = `${addresses} ${addresses === 1 ? 'dirección' : 'direcciones'}`;
+  $('batchCount').textContent = count;
+  $('nftCount').textContent = valid ? count * qty : '—';
+  $('currency').textContent = currency.length > 4 ? '' : currency;
+  document.querySelector('label[for=manualPrice]').textContent =
+    currency.length > 4 ? `Máximo por NFT (${currency})` : 'Máximo por NFT';
+  $('batchPrice').textContent = '—';
+  if (valid && currency && /^\d+(?:\.\d{1,18})?$/.test(price)) {
+    try {
+      const total = ethers.parseEther(price) * BigInt(qty * count);
+      $('batchPrice').textContent = `${ethers.formatEther(total).replace(/\.0$/, '')} ${currency}`;
+    } catch { /* El precio no cabe en el formato de la red. */ }
+  }
 }
 
 function renderWallets(balances = null) {
+  if (!balances) $('preparation').hidden = true;
   const box = $('walletList');
   box.innerHTML = '';
   state.wallets.forEach((w, i) => {
@@ -138,12 +400,12 @@ function renderWallets(balances = null) {
     row.className = 'wallet-row';
     const bal = balances ? balances[i] : null;
     row.innerHTML = `
-      <span class="wallet-addr">#${i + 1} ${short(w.address)}</span>
+      <span class="wallet-addr">#${i + 1} ${escapeHtml(short(w.address))}</span>
       <span class="wallet-right">
         <span class="wallet-balance ${bal ? (bal.ok ? 'ok' : 'low') : ''}">
-          ${bal ? bal.balance : '—'}
+          ${bal ? escapeHtml(bal.balance) : '—'}
         </span>
-        <button class="wallet-remove" data-address="${w.address}" title="Eliminar">✕</button>
+        <button class="wallet-remove" data-address="${escapeHtml(w.address)}" aria-label="Eliminar wallet ${i + 1}"><svg class="icon"><use href="#close"/></svg></button>
       </span>
     `;
     box.appendChild(row);
@@ -152,11 +414,11 @@ function renderWallets(balances = null) {
     b.addEventListener('click', () => removeWallet(b.dataset.address));
   });
   $('walletCount').textContent = state.wallets.length;
-  $('walletCountPill').textContent = `${state.wallets.length} wallets`;
+  $('walletCountPill').textContent = `${state.wallets.length} ${state.wallets.length === 1 ? 'wallet' : 'wallets'}`;
+  updateSummary();
 }
 
 function updateProxyPill() {
-  $('proxyCount').textContent = state.proxies.count;
   $('proxyCountPill').textContent = `${state.proxies.count} proxies${state.proxies.dead ? ` (${state.proxies.dead} muertos)` : ''}`;
 }
 
@@ -167,10 +429,12 @@ function setStatus(txt, on) {
 
 // ---------- SSE (live logs) ----------
 async function connectStream() {
-  let result;
-  try { result = await api.post('/api/stream-ticket'); }
-  catch { return setTimeout(connectStream, 3000); }
-  if (!result.ticket) return setStatus('Recargá para autenticar el panel', false);
+  const result = await api.post('/api/stream-ticket').catch(() => null);
+  if (!result) {
+    setStatus('Reconectando…', false);
+    return setTimeout(connectStream, 3000);
+  }
+  if (!result.ticket) return setStatus('Recargá para entrar', false);
   const es = new EventSource('/api/stream?ticket=' + encodeURIComponent(result.ticket));
   es.addEventListener('log', (e) => {
     try {
@@ -181,10 +445,7 @@ async function connectStream() {
   es.addEventListener('network', (e) => {
     try {
       const n = JSON.parse(e.data);
-      state.currentNetwork = n;
-      setStatus(`${n.name} · chainId ${n.chainId}${n.ws ? ' + WS' : ''}`, true);
-      $('chainIdPill').textContent = 'chainId ' + n.chainId;
-      $('networkStatus').textContent = `✓ ${n.name} — ${n.rpc}`;
+      showNetwork(n);
     } catch (_) {}
   });
   es.addEventListener('wallets', (e) => {
@@ -200,16 +461,32 @@ async function connectStream() {
   es.addEventListener('monitor', (e) => {
     try {
       const { count, available } = JSON.parse(e.data);
-      setMode(`MONITOR #${count}${available ? ' · ✅' : ''}`, true);
+      setMode(`Monitor #${count}${available ? ' · abierto' : ''}`, true);
     } catch (_) {}
   });
   es.addEventListener('run-complete', (e) => {
     try {
       const r = JSON.parse(e.data);
-      state.running = false;
-      $('btnStart').disabled = false;
-      $('btnStop').disabled = true;
-      setMode(r.success ? 'completado ✓' : 'terminado', false);
+      setRunning(false);
+      if (r.paper) {
+        const report = r.paper;
+        if (report.chainId === state.currentNetwork?.chainId) showPreparation(report);
+        $('lastReport').hidden = false;
+        $('lastReport').textContent = report.nfts
+          ? `Ver informe · Máximo con gas: ${amount(report.maxTotalWei, report.currency)}`
+          : 'Ver informe y motivos';
+        $('lastReport').onclick = () => showHistory(report);
+      }
+      const pending = r.pending?.length || 0;
+      setMode(r.error ? 'error' : r.stopped ? 'detenido' : pending ? 'pendiente' : r.preview ? 'simulación' : 'terminado', false);
+      $('mintFeedback').className = r.error || r.errors?.length ? 'error' : '';
+      $('mintFeedback').textContent = r.error || (r.reason
+        ? `${r.reason}. Con permiso y cupo: ${r.eligible.length}. No se simuló el mint. `
+        : r.recovered ? 'Intento anterior, sin nuevos envíos. ' : '') + [
+        r.preview ? `Simuladas: ${r.simulated.length}` : `Confirmadas: ${r.results.length}`,
+        `Omitidas: ${r.skipped.length}`, `Pendientes: ${pending}`, `Errores: ${r.errors.length}`
+      ].join(' · ');
+      log($('mintFeedback').textContent, r.error || r.errors?.length ? 'err' : pending || r.reason ? 'warn' : 'info');
       if (r.success) {
         playSound();
         if ('Notification' in window && Notification.permission === 'granted') {
@@ -220,35 +497,59 @@ async function connectStream() {
   });
   es.addEventListener('running', (e) => {
     try {
-      const { running } = JSON.parse(e.data);
-      state.running = running;
-      $('btnStart').disabled = running;
-      $('btnStop').disabled = !running;
+      const { running, preview, sessionLimit } = JSON.parse(e.data);
+      if (sessionLimit || (sessionLimit === null && state.limit)) displayLimit(sessionLimit);
+      setRunning(running, preview);
     } catch (_) {}
   });
   es.onerror = () => {
-    setStatus('SSE desconectado — recargando en 3s', false);
-    setTimeout(() => es.close(), 500);
+    setStatus('Reconectando…', false);
+    es.close();
     setTimeout(connectStream, 3000);
   };
-  es.addEventListener('hello', () => {
-    log('🔗 Stream en vivo conectado', 'dim');
+  es.addEventListener('open', () => {
+    if (state.currentNetwork) setStatus('Conectado', true);
+    log('Actividad en vivo conectada', 'dim');
   });
 }
 
 // ---------- Actions ----------
 async function connectNetwork() {
-  const key = state.currentNetwork?.key;
+  const key = $('networkGrid').value;
   if (!key) return log('Selecciona una red primero', 'warn');
   const rpc = $('rpcInput').value.trim() || undefined;
-  $('networkStatus').textContent = `Conectando a ${key}...`;
-  const r = await api.post('/api/network/connect', { key, rpc });
+  const options = { key, rpc };
+  if ($('backupRpc').value.trim()) options.backupRpc = $('backupRpc').value.trim();
+  const invalid = (id, message) => {
+    $('card-network').querySelector('.dialog-note').textContent = message;
+    $(id).focus();
+  };
+  if (key === 'custom') {
+    const id = $('customChain').value.trim();
+    if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) {
+      return invalid('customChain', 'Ingresá un Chain ID entero y positivo.');
+    }
+    options.chainId = Number(id);
+    const preset = state.networks.find(n => n.chainId === options.chainId);
+    if (preset) return invalid('networkToggle', `Elegí ${preset.name} en la lista y usá tu RPC allí.`);
+    options.currency = $('customCurrency').value.trim().toUpperCase();
+    if (!/^[A-Z][A-Z0-9]{0,11}$/.test(options.currency)) {
+      return invalid('customCurrency', 'Ingresá el símbolo de la moneda, por ejemplo ETH.');
+    }
+    if (!rpc) return invalid('rpcInput', 'Ingresá el RPC HTTPS de esta red.');
+  }
+  $('networkStatus').textContent = 'Conectando…';
+  $('card-network').querySelector('.dialog-note').textContent = '';
+  $('btnConnectNetwork').disabled = true;
+  const r = await api.post('/api/network/connect', options).catch(() => ({ error: 'Servidor no disponible' }));
+  $('btnConnectNetwork').disabled = false;
   if (!r.ok) {
     log('❌ Error conectando: ' + r.error, 'err');
-    $('networkStatus').textContent = '❌ ' + r.error;
-    setStatus('error', false);
+    $('networkStatus').textContent = state.currentNetwork ? `Sigue activa: ${state.currentNetwork.name}` : 'Sin conexión';
   } else {
+    showNetwork(r);
     saveSettings();
+    $('card-network').close();
   }
 }
 
@@ -271,7 +572,7 @@ async function clearProxies() {
 
 async function loadWallets() {
   const raw = $('privateKeys').value.split('\n').map(s => s.trim()).filter(Boolean);
-  if (raw.length === 0) return log('Pega private keys primero', 'warn');
+  if (raw.length === 0) return log('Ingresá las claves privadas antes de cargar las wallets.', 'warn');
   const r = await api.post('/api/wallets/load', { keys: raw });
   if (r.ok) {
     $('privateKeys').value = '';
@@ -301,7 +602,9 @@ async function clearWallets() {
 async function checkBalances() {
   if (state.wallets.length === 0) return log('Sin wallets cargadas', 'warn');
   log('💰 Verificando balances...', 'info');
+  const network = state.currentNetwork;
   const r = await api.get('/api/wallets/balances');
+  if (network !== state.currentNetwork) return;
   if (r.ok) {
     renderWallets(r.balances);
     const total = r.balances.reduce((s, b) => s + parseFloat(b.balance || 0), 0);
@@ -313,30 +616,59 @@ async function scrapeUrl() {
   const url = $('launchpadUrl').value.trim();
   if (!url) return log('Ingresa una URL primero', 'warn');
   log(`🔍 Analizando ${url}...`, 'info');
+  const network = state.currentNetwork;
   const r = await api.post('/api/scrape', { url });
+  if (network !== state.currentNetwork || $('launchpadUrl').value.trim() !== url) return;
   if (r.ok && r.params) {
     log(`✓ Plataforma: ${r.platform} · contract: ${r.params.contract || 'no detectado'}`, 'ok');
     if (r.params.contract) $('manualContract').value = r.params.contract;
-    if (r.params.price) $('manualPrice').value = r.params.price;
-    if (r.params.salt) $('manualSalt').value = r.params.salt;
-    if (r.params.signature) $('manualSignature').value = r.params.signature;
-    if (r.params.proof?.length) $('manualProof').value = r.params.proof.join(', ');
-    if (r.params.limit) $('manualLimit').value = r.params.limit;
-    if (r.params.timestamp) $('manualTimestamp').value = r.params.timestamp;
+    $('manualPrice').value = '0';
+    $('manualSalt').value = r.params.salt || '';
+    $('manualSignature').value = r.params.signature || '';
+    $('manualProof').value = r.params.proof?.join(', ') || '';
+    $('manualLimit').value = r.params.limit || '';
+    $('manualTimestamp').value = r.params.timestamp || '';
+    updateSummary();
   } else {
     log('⚠️ No se pudo extraer info. Rellena el contrato manualmente.', 'warn');
   }
 }
 
-async function startMint() {
-  if (state.running) return;
-  if (!state.currentNetwork) return log('Conecta una red primero', 'err');
-  if (state.wallets.length === 0) return log('Carga wallets primero', 'err');
+function mintError(message, field) {
+  $('mintFeedback').className = 'error';
+  $('mintFeedback').textContent = message;
+  $(field || 'mintFeedback').focus();
+  log(message, 'err');
+}
 
+async function startMint(checkOnly = false) {
+  if (state.running) return;
+  if (!state.currentNetwork) {
+    $('card-network').showModal();
+    $('networkStatus').textContent = 'Conectá una red para continuar.';
+    return;
+  }
   const url = $('launchpadUrl').value.trim();
+  const addresses = $('previewAddresses').value.trim().split(/\s+/).filter(Boolean);
+  if (addresses.length) {
+    if (!$('preview').checked || url) {
+      return mintError('Usá solo el contrato con la simulación activada', 'previewAddresses');
+    }
+    if (addresses.length > 100 || addresses.some(a => !/^0x[\da-f]{40}$/i.test(a) || !ethers.isAddress(a) || a === ethers.ZeroAddress)) {
+      return mintError('Ingresá hasta 100 direcciones públicas válidas, una por línea', 'previewAddresses');
+    }
+    if (new Set(addresses.map(a => a.toLowerCase())).size !== addresses.length) {
+      return mintError('Quitá las direcciones repetidas', 'previewAddresses');
+    }
+  } else if (state.wallets.length === 0) {
+    if (!$('preview').checked) return mintError('Cargá las wallets que querés usar desde la pestaña Wallets.');
+    return mintError('Ingresá direcciones públicas para simular o cargá wallets', 'previewAddresses');
+  }
   const manual = {
     contract: $('manualContract').value.trim() || null,
     price: $('manualPrice').value.trim() || null,
+    budget: $('preview').checked ? null : $('budget').value.trim(),
+    sessionLimit: $('sessionLimit').value.trim() || $('budget').value.trim(),
     salt: $('manualSalt').value.trim() || null,
     signature: $('manualSignature').value.trim() || null,
     proof: $('manualProof').value.trim() || null,
@@ -344,25 +676,58 @@ async function startMint() {
     timestamp: $('manualTimestamp').value.trim() || null
   };
 
-  if (state.mode !== 'mirror' && !url && !manual.contract) {
-    return log('Necesitas URL o contrato manual', 'err');
+  if (!url && !manual.contract) {
+    return mintError('Pegá el contrato NFT o la URL de mint', 'manualContract');
+  }
+  if (manual.contract && (!ethers.isAddress(manual.contract) || manual.contract === ethers.ZeroAddress)) {
+    return mintError('Verificá la dirección del contrato NFT', 'manualContract');
+  }
+  if (!$('preview').checked && !manual.contract) {
+    return mintError('Analizá la URL y verificá el contrato antes de enviar', 'manualContract');
   }
   if (state.mode === 'mirror' && !manual.contract) {
-    return log('Mirror Mint necesita el contrato en el campo "Contrato NFT"', 'err');
+    return mintError('Mirror Mint requiere el contrato NFT', 'manualContract');
   }
 
-  const quantity = Math.max(1, Math.min(100, parseInt($('quantity').value || '1', 10)));
+  const quantity = Number($('quantity').value);
+  if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100) {
+    return mintError('La cantidad debe ser un entero entre 1 y 100', 'quantity');
+  }
+  if (!/^\d+(?:\.\d{1,18})?$/.test(manual.price || '')) {
+    return mintError('Usá punto decimal y hasta 18 decimales para el precio máximo', 'manualPrice');
+  }
+  const { chainId, name } = state.currentNetwork;
+  const preview = checkOnly || $('preview').checked;
+  if (checkOnly && !manual.budget) manual.budget = null;
+  if (state.mode === 'watch' && url) return mintError('Vigilar requiere la dirección del contrato sin URL.', 'manualContract');
+  if (!preview && (!/^\d+(?:\.\d{1,18})?$/.test(manual.budget) || !/[1-9]/.test(manual.budget))) {
+    return mintError('Indicá un presupuesto positivo con gas, con hasta 18 decimales.', 'budget');
+  }
+  if (!preview) {
+    if (!/^\d+(?:\.\d{1,18})?$/.test(manual.sessionLimit)) return mintError('Revisá el límite de sesión.', 'sessionLimit');
+    const remaining = state.limit ? BigInt(state.limit.remainingWei) : ethers.parseEther(manual.sessionLimit);
+    if (ethers.parseEther(manual.budget) > remaining) return mintError('El lote excede el límite disponible de esta red.', 'budget');
+    if (!window.confirm(`${name} (${chainId})\n${manual.contract || url}\n${quantity} NFT por wallet, hasta ${manual.price} por NFT. ${state.wallets.length} wallets cargadas.\nMáximo con gas de ejecución: ${manual.budget} ${state.currentNetwork.currency}. No incluye cargos adicionales de la red.\nDisponible en la sesión: ${amount(remaining, state.currentNetwork.currency)}.\n¿Autorizar el envío?`)) return;
+  }
+  if (!preview && 'Notification' in window && Notification.permission === 'default') {
+    Notification.requestPermission();
+  }
   saveSettings();
-
-  const r = await api.post('/api/mint', { url, mode: state.mode, quantity, manual });
-  if (r.ok) {
-    state.running = true;
-    $('btnStart').disabled = true;
-    $('btnStop').disabled = false;
-    setMode(state.mode.toUpperCase(), true);
-    log(`▶ INICIADO en modo ${state.mode.toUpperCase()}`, 'ok');
-  } else {
-    log('❌ ' + (r.error || 'no se pudo iniciar'), 'err');
+  setRunning(true, preview);
+  $('preparation').hidden = true;
+  $('mintFeedback').className = '';
+  $('lastReport').hidden = true;
+  $('mintFeedback').textContent = state.mode === 'watch' ? 'Vigilando la apertura…' : preview ? 'Simulando…' : 'Verificando antes de enviar…';
+  setMode(MODES.find(m => m.id === state.mode).title, true);
+  try {
+    const r = await api.post('/api/mint', { url, mode: state.mode, quantity, manual, chainId, preview,
+      selected: preview ? undefined : state.wallets.map(w => w.address),
+      addresses: addresses.length ? addresses : undefined });
+    if (!r.ok) throw new Error(r.error || 'No se pudo iniciar');
+  } catch (err) {
+    setRunning(false);
+    setMode('error', false);
+    mintError(err.message);
   }
 }
 
@@ -450,8 +815,6 @@ function saveSettings() {
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify({
       network: state.currentNetwork?.key || null,
-      rpc: $('rpcInput').value,
-      url: $('launchpadUrl').value,
       mode: state.mode
     }));
   } catch (_) {}
@@ -459,37 +822,56 @@ function saveSettings() {
 function loadSettings() {
   try {
     const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
-    if (s.rpc) $('rpcInput').value = s.rpc;
-    if (s.url) $('launchpadUrl').value = s.url;
     if (s.mode) state.mode = s.mode;
     return s;
   } catch (_) { return {}; }
 }
 
 // ---------- Init ----------
-async function init() {
-  const token = prompt('Token local de la terminal o PANEL_TOKEN (solo en memoria)');
-  if (!token) return setStatus('Recargá para autenticar el panel', false);
-  panelAuth = `Bearer ${token.trim()}`;
-  loadSettings();
+async function init(nets) {
+  const settings = loadSettings();
   renderModes();
 
-  const nets = await api.get('/api/networks');
-  if (!nets.networks) return setStatus('Token inválido. Recargá el panel', false);
   state.networks = nets.networks;
 
-  // pref current network from settings or from server
-  const settings = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
-  const preferred = settings.network || nets.current?.key || 'monad';
-  state.currentNetwork = state.networks.find(n => n.key === preferred) || state.networks[0];
+  // La selección guardada no acredita una conexión activa.
+  const preferred = nets.current?.key || settings.network || 'monad-testnet';
   renderNetworks();
-
+  $('networkGrid').value = state.networks.find(n => n.key === preferred)?.key || state.networks[0]?.key;
+  networkFields();
+  $('networkToggle').onclick = () => toggleNetworks($('networkPicker').hidden);
+  $('networkSearch').oninput = filterNetworks;
+  $('networkPicker').onkeydown = event => {
+    const search = $('networkSearch');
+    const first = $('networkResults').firstElementChild;
+    if (event.key === 'Enter' && event.target === search) {
+      event.preventDefault();
+      first?.click();
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (event.key === 'ArrowDown') {
+        (event.target === search ? first : event.target.nextElementSibling)?.focus();
+      } else {
+        (event.target.previousElementSibling || search).focus();
+      }
+    }
+  };
+  $('card-network').addEventListener('cancel', event => {
+    if (!$('networkPicker').hidden) {
+      event.preventDefault();
+      toggleNetworks(false);
+    }
+  });
+  $('card-network').addEventListener('close', () => {
+    toggleNetworks(false);
+    if (state.currentNetwork) $('networkGrid').value = state.currentNetwork.key;
+    networkFields();
+  });
   if (nets.current) {
-    setStatus(`${nets.current.name} · chainId ${nets.current.chainId}`, true);
-    $('chainIdPill').textContent = 'chainId ' + nets.current.chainId;
-    $('networkStatus').textContent = `✓ ${nets.current.name} — ${nets.current.rpc || ''}`;
+    showNetwork(nets.current);
   } else {
-    setStatus('desconectado', false);
+    setStatus('Sin conexión', false);
+    $('networkName').textContent = 'Conectar red';
   }
 
   // wallets/proxies actuales
@@ -502,6 +884,28 @@ async function init() {
   updateProxyPill();
 
   // Event listeners
+  document.querySelectorAll('[data-open]').forEach(button => {
+    button.addEventListener('click', () => {
+      const dialog = $(button.dataset.open);
+      dialog.querySelector('.dialog-note').textContent = '';
+      dialog.showModal();
+    });
+  });
+  document.querySelectorAll('[data-close]').forEach(button => {
+    button.addEventListener('click', () => button.closest('dialog').close());
+  });
+  $('toggleUrl').addEventListener('click', () => {
+    const opening = $('urlRow').hidden;
+    $('urlRow').hidden = !opening;
+    $('toggleUrl').setAttribute('aria-expanded', String(opening));
+    $('toggleUrl').querySelector('span').textContent = opening ? 'Quitar URL' : 'Usar URL';
+    if (opening) $('launchpadUrl').focus();
+    else $('launchpadUrl').value = '';
+  });
+  $('minus').addEventListener('click', () => { $('quantity').stepDown(); $('quantity').dispatchEvent(new Event('input', { bubbles: true })); });
+  $('plus').addEventListener('click', () => { $('quantity').stepUp(); $('quantity').dispatchEvent(new Event('input', { bubbles: true })); });
+  $('quantity').addEventListener('input', updateSummary);
+  $('manualPrice').addEventListener('input', updateSummary);
   $('btnConnectNetwork').addEventListener('click', connectNetwork);
   $('btnLoadProxies').addEventListener('click', loadProxies);
   $('btnClearProxies').addEventListener('click', clearProxies);
@@ -510,31 +914,91 @@ async function init() {
   $('btnClearWallets').addEventListener('click', clearWallets);
   $('btnSaveStorage').addEventListener('click', () => {
     const raw = $('privateKeys').value.split('\n').map(s => s.trim()).filter(Boolean);
-    if (raw.length === 0) return log('Pega las private keys que quieras cifrar', 'warn');
+    if (raw.length === 0) return log('Ingresá las claves privadas que querés cifrar.', 'warn');
     saveEncryptedToStorage(raw);
   });
   $('btnLoadStorage').addEventListener('click', loadFromStorage);
   $('btnScrape').addEventListener('click', scrapeUrl);
-  $('btnStart').addEventListener('click', startMint);
+  $('discover').addEventListener('click', scanOpenings);
+  $('scanAgain').addEventListener('click', scanOpenings);
+  $('radar').addEventListener('close', () => clearTimeout(scanTimer));
+  $('history').addEventListener('click', () => showHistory());
+  $('netSale').addEventListener('input', () => { $('margin').textContent = ''; });
+  function updatePreview() {
+    const publicOnly = !!$('previewAddresses').value.trim();
+    const readOnly = publicOnly || ['watch', 'informative'].includes($('modeGrid').value);
+    if (readOnly) $('preview').checked = true;
+    $('preview').disabled = readOnly;
+    const preview = state.running ? state.activePreview : $('preview').checked;
+    $('preview').closest('label').hidden = state.running;
+    $('budgetRow').hidden = preview;
+    document.querySelector('.addresses').hidden = !preview;
+    $('previewAddresses').hidden = !preview;
+    $('addressHint').hidden = !preview;
+    $('preflight').hidden = preview || state.running;
+    $('btnStart').querySelector('span').textContent = $('modeGrid').value === 'watch' ? 'Vigilar apertura' :
+      preview ? 'Simular mint' : 'Revisar envío';
+    $('previewHint').textContent = publicOnly ? 'Las direcciones públicas solo permiten simular.'
+      : preview ? 'Sin firmar ni enviar transacciones.' : 'Al confirmar, se firmará y se podrá gastar saldo.';
+    $('card-mint').classList.toggle('sending', !preview);
+    $('executionState').textContent = state.running
+      ? (preview ? 'Simulando' : 'Envío en curso')
+      : (preview ? 'Simulación' : 'Modo envío');
+    updateSummary();
+  }
+  $('preview').addEventListener('change', updatePreview);
+  $('modeGrid').addEventListener('change', updatePreview);
+  $('previewAddresses').addEventListener('input', updatePreview);
+  $('preview').checked = true;
+  updatePreview();
+  $('btnStart').disabled = state.running;
+  $('btnStart').addEventListener('click', () => startMint());
+  $('preflight').addEventListener('click', () => startMint(true));
+  $('card-mint').addEventListener('input', () => { $('preparation').hidden = true; });
   $('btnStop').addEventListener('click', stopMint);
   $('btnClearTerm').addEventListener('click', () => { terminalEl.innerHTML = ''; });
 
-  if ('Notification' in window && Notification.permission === 'default') {
-    Notification.requestPermission();
-  }
-
   // Reloj
-  setInterval(() => { $('clock').textContent = new Date().toLocaleTimeString('en-US', { hour12: false }); }, 1000);
+  $('clock').textContent = ts();
+  setInterval(() => { $('clock').textContent = ts(); }, 1000);
 
   connectStream();
 
   // Aviso local si hay storage
   if (localStorage.getItem(STORAGE_KEY)) {
-    log('💾 Hay wallets cifradas guardadas. Usa "📂 Cargar de storage" para restaurar.', 'info');
+    log('Hay wallets guardadas. Abrilas desde Wallets → Abrir wallets cifradas.', 'info');
   }
 
-  log('🚀 SNIPER ULTRA FUSION v3.0 listo', 'ok');
-  log('   Backend Node.js activo · SSE conectado · sin CORS · rotación de proxies real', 'dim');
+  log('Panel listo para simular', 'ok');
+  if (nets.current) log(`Red conectada: ${nets.current.name}`, 'info');
+  else log('Abrí Conexiones y conectá una red para empezar.', 'warn');
 }
 
-document.addEventListener('DOMContentLoaded', init);
+document.addEventListener('DOMContentLoaded', () => {
+  const dialog = $('access');
+  const input = $('accessToken');
+  const submit = $('accessSubmit');
+  dialog.oncancel = event => event.preventDefault();
+  dialog.showModal();
+  $('accessForm').onsubmit = async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    submit.disabled = true;
+    $('accessError').textContent = '';
+    panelAuth = `Bearer ${input.value.trim()}`;
+    input.value = '';
+    const nets = await api.get('/api/networks').catch(() => null);
+    if (!Array.isArray(nets?.networks)) {
+      panelAuth = undefined;
+      $('accessError').textContent = nets ? 'Token inválido. Volvé a ingresarlo.' : 'No se pudo conectar al servidor local. Intentá de nuevo.';
+      submit.disabled = false;
+      input.focus();
+      return;
+    }
+    dialog.close();
+    init(nets).catch(() => {
+      setStatus('Sin conexión', false);
+      mintError('No se pudo iniciar el panel. Comprobá el servidor y recargá la página.');
+    });
+  };
+});

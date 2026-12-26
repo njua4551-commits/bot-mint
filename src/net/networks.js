@@ -9,6 +9,17 @@
 'use strict';
 
 const NETWORKS = {
+  'monad-testnet': {
+    key: 'monad-testnet',
+    name: 'Monad Testnet',
+    currency: 'MON',
+    chainId: 10143,
+    defaultRpc: 'https://testnet-rpc.monad.xyz',
+    wsRpc: null,
+    explorer: 'https://testnet.monadscan.com',
+    dot: '#836ef9',
+    gas: { gasLimit: 350000, maxPriorityFeePerGas: '2', maxFeePerGas: '250' }
+  },
   monad: {
     key: 'monad',
     name: 'Monad Mainnet',
@@ -78,7 +89,7 @@ const NETWORKS = {
   polygon: {
     key: 'polygon',
     name: 'Polygon',
-    currency: 'MATIC',
+    currency: 'POL',
     chainId: 137,
     defaultRpc: process.env.POLYGON_RPC || 'https://polygon-rpc.com',
     wsRpc: process.env.POLYGON_WS || null,
@@ -132,9 +143,9 @@ const NETWORKS = {
   },
   custom: {
     key: 'custom',
-    name: 'Custom Network',
-    currency: 'ETH',
-    chainId: 0,
+    name: 'Otra red EVM',
+    currency: null,
+    chainId: null,
     defaultRpc: '',
     wsRpc: null,
     explorer: '',
@@ -143,20 +154,61 @@ const NETWORKS = {
   }
 };
 
+// Test networks inherit only the fee ceilings, never a mainnet RPC or WS.
+for (const [key, name, base, chainId, defaultRpc, explorer] of [
+  ['sepolia', 'Ethereum Sepolia', 'ethereum', 11155111, 'https://ethereum-sepolia-rpc.publicnode.com', 'https://sepolia.etherscan.io'],
+  ['base-sepolia', 'Base Sepolia', 'base', 84532, 'https://sepolia.base.org', 'https://sepolia.basescan.org'],
+  ['arb-sepolia', 'Arbitrum Sepolia', 'arbitrum', 421614, 'https://sepolia-rollup.arbitrum.io/rpc', 'https://sepolia.arbiscan.io'],
+  ['op-sepolia', 'OP Sepolia', 'optimism', 11155420, 'https://sepolia.optimism.io', 'https://sepolia-optimism.etherscan.io'],
+  ['amoy', 'Polygon Amoy', 'polygon', 80002, 'https://rpc-amoy.polygon.technology', 'https://amoy.polygonscan.com'],
+  ['fuji', 'Avalanche Fuji', 'avalanche', 43113, 'https://api.avax-test.network/ext/bc/C/rpc', 'https://testnet.snowtrace.io']
+]) {
+  const { currency, dot, gas } = NETWORKS[base];
+  NETWORKS[key] = { key, name, currency, chainId, defaultRpc, explorer, wsRpc: null, dot, gas: { ...gas } };
+}
+
 function getNetwork(key) {
-  return NETWORKS[key] || null;
+  return typeof key === 'string' && Object.hasOwn(NETWORKS, key) ? NETWORKS[key] : null;
+}
+
+function resolveNetwork(key, { chainId, currency, rpc } = {}) {
+  const preset = getNetwork(key);
+  if (!preset) throw new Error('Red desconocida');
+  if (rpc != null) {
+    let url;
+    try {
+      if (typeof rpc !== 'string' || rpc.length > 2048) throw new Error();
+      url = new URL(rpc);
+    } catch { throw new Error('Indicá una URL de RPC válida'); }
+    const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    if (url.username || url.password || url.hash ||
+        !(url.protocol === 'https:' || (local && url.protocol === 'http:'))) {
+      throw new Error('Usá un RPC HTTPS sin credenciales de usuario. HTTP solo en localhost');
+    }
+  }
+  if (key !== 'custom') {
+    if (chainId != null && chainId !== preset.chainId) throw new Error('Chain ID distinto de la red elegida');
+    return { ...preset, defaultRpc: rpc ?? preset.defaultRpc, wsRpc: rpc ? null : preset.wsRpc };
+  }
+  if (!Number.isSafeInteger(chainId) || chainId <= 0) throw new Error('Chain ID inválido');
+  const existing = Object.values(NETWORKS).find(n => n.chainId === chainId);
+  if (existing) throw new Error(`Elegí ${existing.name} en la lista y usá tu RPC allí`);
+  if (!rpc) throw new Error('La red personalizada requiere RPC');
+  if (typeof currency !== 'string' || !/^[a-zA-Z][a-zA-Z0-9]{0,11}$/.test(currency)) {
+    throw new Error('Indicá el símbolo de la moneda nativa, por ejemplo ETH');
+  }
+  return { ...preset, name: `EVM ${chainId}`, chainId, currency: currency.toUpperCase(), defaultRpc: rpc };
 }
 
 function listNetworks() {
-  return Object.values(NETWORKS).map(n => ({
+  return [...Object.values(NETWORKS).filter(n => n.key !== 'custom'), NETWORKS.custom].map(n => ({
     key: n.key,
     name: n.name,
     currency: n.currency,
     chainId: n.chainId,
-    defaultRpc: n.defaultRpc,
     explorer: n.explorer,
     dot: n.dot
   }));
 }
 
-module.exports = { NETWORKS, getNetwork, listNetworks };
+module.exports = { NETWORKS, getNetwork, resolveNetwork, listNetworks };

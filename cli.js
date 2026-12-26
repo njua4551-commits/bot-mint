@@ -16,7 +16,9 @@ require('dotenv').config();
 const chalk = require('chalk');
 const inquirer = require('inquirer');
 
-const { getNetwork, listNetworks } = require('./src/net/networks');
+const { resolveNetwork, listNetworks } = require('./src/net/networks');
+const { selectRpc } = require('./src/net/select-rpc');
+const { priceLimit } = require('./src/mint/validation');
 const { makeHttpProvider, makeWsProvider, withTimeout } = require('./src/net/provider-factory');
 const { WalletManager } = require('./src/wallets/manager');
 const { MintScraper } = require('./src/mint/scraper');
@@ -35,14 +37,23 @@ async function main() {
     type: 'list',
     name: 'networkKey',
     message: 'Red:',
-    default: process.env.DEFAULT_NETWORK || 'monad',
-    choices: networks.map(n => ({ name: `${n.name} (${n.currency}) — chainId ${n.chainId}`, value: n.key }))
+    default: process.env.DEFAULT_NETWORK || 'monad-testnet',
+    choices: networks.map(n => ({ name: n.chainId ? `${n.name} (${n.currency}) — chainId ${n.chainId}` : n.name, value: n.key }))
   }]);
 
-  const net = getNetwork(networkKey);
-  console.log(chalk.cyan(`\n🌐 Conectando a ${net.name} → ${net.defaultRpc}...`));
-  const provider = makeHttpProvider(net.defaultRpc, net.chainId || undefined);
-  const network = await withTimeout(provider.getNetwork(), 8000, 'getNetwork');
+  const custom = networkKey === 'custom' ? await inquirer.prompt([
+    { type: 'input', name: 'chainId', message: 'Chain ID esperado:', filter: s => /^\d+$/.test(s) ? Number(s) : NaN },
+    { type: 'input', name: 'currency', message: 'Símbolo de la moneda nativa (18 decimales):' },
+    { type: 'password', name: 'rpc', message: 'RPC HTTPS:', mask: '*' }
+  ]) : {};
+  const net = resolveNetwork(networkKey, custom);
+  console.log(chalk.cyan(`\n🌐 Conectando a ${net.name}...`));
+  const { provider, network, ms } = await selectRpc(net, custom, makeHttpProvider, withTimeout);
+  console.log(`Lectura de bloque: ${ms} ms`);
+  if (!Number.isSafeInteger(net.chainId) || net.chainId <= 0 ||
+      Number(network.chainId) !== net.chainId) {
+    throw new Error(`Discordancia de red: configurada=${net.chainId}, proveedor=${network.chainId}`);
+  }
   console.log(chalk.green(`✓ Chain ID: ${network.chainId}`));
   const wsProvider = makeWsProvider(net.wsRpc, net.chainId || undefined);
 
@@ -62,21 +73,28 @@ async function main() {
     {
       type: 'list', name: 'mode',
       message: 'Modo:',
-      default: 'ultra-fast',
+      default: 'monitor',
       choices: [
         { name: '👁️  MONITOR (espera hasta que abra)', value: 'monitor' },
         { name: '📋 INFORMATIVO (con confirmación)', value: 'informative' },
         { name: '⚡ ULTRA-FAST (paralelo)', value: 'ultra-fast' },
         { name: '🔥 INSTANT (gas boost + paralelo)', value: 'instant' },
-        { name: '🧬 MIRROR MINT (replay del primer mint)', value: 'mirror' }
+        { name: 'MIRROR (esperar un mint confirmado)', value: 'mirror' }
       ]
     },
-    { type: 'input', name: 'url', message: 'URL de la página de mint (o slug de OpenSea):' },
+    { type: 'input', name: 'url', message: 'URL de la página de mint (o slug de OpenSea):',
+      when: () => net.chainId !== 10143 && networkKey !== 'custom' },
     { type: 'input', name: 'contract', message: 'Contrato NFT (vacío = auto-scrape):', default: '' },
-    { type: 'number', name: 'price', message: 'Precio por mint (0 = auto):', default: 0 },
+    { type: 'input', name: 'price', message: 'Máximo por NFT (0 = solo gratis):', default: '0' },
+    { type: 'confirm', name: 'preview', message: '¿Solo simular, sin firmar ni enviar?', default: true },
+    { type: 'input', name: 'budget', message: `Presupuesto del lote con gas de ejecución (${net.currency}):`,
+      when: answers => !answers.preview },
     { type: 'number', name: 'quantity', message: 'Cantidad por wallet:', default: 1 }
   ]);
 
+  if (net.chainId === 10143 && answers.url) throw new Error('En Monad Testnet usá solo la dirección del contrato');
+  if (!answers.preview && !answers.contract) throw new Error('Verificá el contrato antes de enviar');
+  if (!answers.preview && priceLimit(answers.budget) <= 0n) throw new Error('Presupuesto total inválido');
   if (answers.mode === 'mirror') {
     const contractAddress = answers.contract || null;
     if (!contractAddress) {
@@ -85,11 +103,13 @@ async function main() {
     }
     const r = await engine.runMirrorMint({
       contractAddress,
+      price: answers.price,
+      budget: answers.budget,
+      preview: answers.preview,
       wallets: wallets.wallets,
       quantity: answers.quantity
     });
-    console.log(r.success ? chalk.green.bold('\n✅ Mirror OK') : chalk.red.bold('\n❌ Mirror falló'));
-    process.exit(r.success ? 0 : 1);
+    process.exit(r.success || r.simulated.length ? 0 : 1);
   }
 
   // Scrape + manual override
@@ -104,12 +124,21 @@ async function main() {
 
   const params = {
     contract: answers.contract || scraped?.contract || null,
-    price: answers.price || scraped?.price || 0,
+    price: answers.price,
+    budget: answers.budget,
+    preview: answers.preview,
+    testOnly: net.chainId === 10143 && !answers.url,
     proof: scraped?.proof || [],
     signature: scraped?.signature || null,
     limit: scraped?.limit || 0,
     timestamp: scraped?.timestamp || 0
   };
+  if (answers.url && (!scraped?.contract || scraped.contract.toLowerCase() !== params.contract.toLowerCase())) {
+    throw new Error('Contrato sin verificar o distinto de la URL');
+  }
+  if (scraped?.chain && ({ mainnet: 'ethereum', matic: 'polygon' }[scraped.chain] || scraped.chain) !== networkKey) {
+    throw new Error('La red de la URL no coincide');
+  }
   if (!params.contract) {
     console.log(chalk.red('❌ No se detectó contrato. Ponelo manualmente con --contract.'));
     process.exit(1);
@@ -130,10 +159,10 @@ async function main() {
     quantity: answers.quantity,
     mode: answers.mode
   });
-  process.exit(result.success ? 0 : 1);
+  process.exit(result.success || result.simulated.length ? 0 : 1);
 }
 
 main().catch(e => {
-  console.error(chalk.red('❌ Fatal:'), e);
+  console.error(chalk.red('❌ Fatal:'), e.shortMessage || e.message);
   process.exit(1);
 });

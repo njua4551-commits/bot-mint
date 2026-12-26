@@ -16,6 +16,8 @@ test('loopback, origen, token y acceso de un solo uso a eventos', async t => {
   const headers = {Authorization:`Bearer ${token}`};
   assert.equal((await fetch(base+'/status')).status,401);
   assert.equal((await fetch(base+'/status',{headers})).status,204);
+  assert.equal((await fetch(base+'/status',{headers:{...headers,'Sec-Fetch-Site':'cross-site'}})).status,403);
+  assert.equal((await fetch(base+'/stream-ticket',{method:'POST'})).status,401);
   assert.equal((await fetch(base+'/status',{headers:{...headers,Origin:'https://example.org'}})).status,403);
   const {ticket} = await (await fetch(base+'/stream-ticket',{method:'POST',headers})).json();
   const url = base+'/stream?ticket='+ticket;

@@ -12,7 +12,8 @@ exports.protectPanel = (app, host, port) => {
   const tickets = new Map();
   app.use((req, res, next) => {
     const authority = req.headers.host;
-    if (![ `127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}` ].includes(authority) ||
+    if (req.headers['sec-fetch-site'] === 'cross-site' ||
+        ![ `127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}` ].includes(authority) ||
         (req.headers.origin !== undefined && req.headers.origin !== `http://${authority}`)) {
       return res.sendStatus(403);
     }

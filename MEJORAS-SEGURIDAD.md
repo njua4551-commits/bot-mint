@@ -1,0 +1,188 @@
+# Mint en redes EVM y pruebas en Monad Testnet
+
+La versión local se probó sin red. El [contrato de prueba](contracts/README.md)
+todavía no tiene dirección en Monad. No se necesita una clave para comprobar la lista.
+
+## Cambiar de red sin editar archivos
+
+1. Abrí **Conexiones → Red EVM**. El panel ofrece 18 configuraciones, entre
+   ellas Ethereum, Base, Arbitrum, OP, Polygon, BNB Chain, Avalanche y Monad.
+   Incluye Ethereum Sepolia, Base Sepolia, Arbitrum Sepolia, OP Sepolia,
+   Amoy, Fuji y Monad Testnet. Cada una tiene su propio Chain ID. Para cambiar
+   solo el proveedor de una red conocida, elegila y escribí el RPC opcional.
+2. Si la red no figura, elegí **Otra red EVM** e indicá su Chain ID decimal,
+   símbolo nativo y RPC HTTPS (HTTP solo en localhost). Usá redes de **18
+   decimales nativos**: ni el símbolo ni los decimales se deducen de `eth_chainId`.
+   El símbolo es una etiqueta. El RPC personalizado no se guarda en las preferencias
+   del navegador. Hay que volver a conectarlo tras reiniciar el servidor.
+3. Pulsá **Conectar**. El backend comprueba el Chain ID que devuelve el proveedor.
+   Si falla, sigue activa la red anterior. Al cambiar de red se descartan el
+   contrato, URL, pruebas, direcciones de simulación y límites anteriores. Las
+   wallets cargadas siguen disponibles, con la simulación activada.
+4. Pegá el contrato de esa red, direcciones públicas y máximo por NFT.
+   **Automático** simula el estado actual; **Vigilar** espera la apertura y
+   simula una vez. Para ambas operaciones con direcciones públicas dejá la URL
+   vacía. Las redes personalizadas solo admiten la dirección del contrato.
+
+`POST /api/network/connect` admite por ejemplo `{"key":"base"}` o
+`{"key":"custom","chainId":100,"currency":"xDAI","rpc":"https://rpc.invalid"}`.
+La URL del ejemplo es ficticia. `POST /api/mint` requiere el `chainId` activo.
+La CLI también permite elegir una red personalizada.
+
+**Compatibilidad:** fuera de 10143 se comprueba la interfaz ERC-721 mediante
+ERC-165. El bot requiere un contrato compatible con su ABI: `mintPrice()`,
+un indicador de apertura como `saleActive()`, autorización comprobable como
+`isWhitelisted(address)` y un método de mint admitido. Si existe `maxPerWallet()`,
+se requiere `mintedBy(address)`. No se presupone que un mint sea público si falta
+la verificación. El informe marca los perfiles externos para revisión incluso si
+simulan bien. Una interfaz declarada no certifica que el contrato sea legítimo.
+**Aperturas** sigue siendo específico de `WhitelistTestNFT` en 10143. Solana,
+Bitcoin, Sui y TON tienen formatos distintos y requieren motores propios.
+
+Se admiten gas EIP-1559 y, fuera de 10143, gas clásico cuando no hay tarifas
+EIP-1559 y el bloque más reciente confirma `baseFeePerGas: null`. El perfil
+personalizado limita cada transacción a 250 000 unidades y 10 gwei. Un RPC
+incompleto o un coste superior al límite puede impedir la operación. En redes
+con cargos separados, por ejemplo publicación de datos en L1, esos importes
+no se incluyen en la simulación, presupuesto ni cálculo del margen.
+
+## Verificación local reproducible
+
+Para firmar y conciliar en Linux se necesita `flock` de util-linux y un
+directorio local con soporte de enlaces físicos. Sin bloqueo, la firma se
+cancela. `npm test` incluye un proceso de prueba interrumpido con SIGKILL
+antes y después de reservar el hash, y un lote de 100 direcciones ficticias
+con desconexión, saturación y suministro limitado. Las consultas iniciales
+van en grupos de hasta 10 wallets. Durante la ejecución adaptativa se reduce
+a la mitad el lote siguiente tras errores o pendientes, sin repetir el anterior.
+
+Con Node 26.13.1 y las dependencias del `package-lock.json`:
+
+```sh
+npm ci --ignore-scripts
+npm run compile
+npm test
+```
+
+`npm ci` puede necesitar descargar paquetes. La compilación y las pruebas usan
+archivos locales. `test/whitelist.test.js` ejecuta el código compilado en EthereumJS
+VM con identificador 10143. Los saldos, las tarifas y los nonces del proveedor
+son simulados; la firma se reemplaza por un índice de un byte. Se verifican los
+eventos que emite el contrato. No se arranca el bot ni se abre un RPC.
+`test/multichain.test.js` usa respuestas RPC simuladas y ABI real para probar
+selección de red, vigilancia, contratos incompatibles, ambos modelos de gas
+y presupuesto al wei. No valida la disponibilidad de los proveedores públicos.
+
+## Cuando exista el contrato
+
+1. En el panel elegí **Monad Testnet (10143)**. **Monad Mainnet (143)** es otra red.
+2. En **Mint → Direcciones públicas**, pegá las direcciones de
+   prueba, una por línea. Este campo excluye las wallets con firma y bloquea el envío.
+3. En **Automático**, dejá la URL vacía, pegá el contrato y pulsá **Simular mint**.
+   La cantidad por defecto es 1. El máximo por NFT es 0: solo admite mint gratuito.
+   Para un precio distinto usá un máximo explícito en MON, sin incluir gas.
+4. Con la venta cerrada o pausada se consulta el permiso y el cupo sin afirmar
+   que se podría ejecutar el mint. Con la venta abierta se comprueba además el
+   suministro, la simulación, el gas estimado y el saldo. Una wallet autorizada
+   sin saldo para gas puede fallar incluso si el NFT es gratuito.
+
+En Automático la simulación lee el estado actual y termina. Para esperar
+elegí **Vigilar**: sin URL ni firma, con **Detener** y hasta
+360 consultas espaciadas 5 segundos más la latencia y las esperas por fallos.
+Al abrirse la venta se intenta una sola simulación del lote. El backend sigue
+vigilando si se recarga el panel. El modo Monitor con envío es distinto.
+
+## Aperturas, riesgo e historial local
+
+- **Aperturas** mira los últimos 100 bloques por `SaleStatusChanged(true)`.
+  Comprueba como máximo 10 contratos recientes, su código, precio, pausa,
+  suministro y cantidad por wallet. Si no hay coincidencias, repite cada 20 s
+  mientras se mantenga abierto el diálogo. No es un índice de todo el mercado:
+  depende de `eth_getLogs`, de la ventana de bloques y del perfil local. Elegir
+  un resultado deja el máximo por NFT en cero y activa la simulación.
+- **Ver informe** distingue bloqueo, revisión y simulación correcta. Indica
+  qué pudo comprobarse, poderes del propietario del contrato conocido, motivos
+  por wallet y límites de coste. Un perfil desconocido requiere revisión; no
+  equivale a una auditoría de terceros ni una valoración del NFT.
+- **Actividad → Historial** conserva hasta 100 informes del panel/API en
+  `.mint-paper/history.json` fuera de Git y del directorio público. Incluye
+  red, contrato público, hora, cantidad, importes en wei y wallets abreviadas.
+  Se excluyen claves, calldata, URL, firmas y errores RPC sin filtrar.
+  Los resultados no sustituyen el registro de transacciones pendientes.
+- El coste se calcula sobre las wallets simuladas con éxito. El gas estimado
+  multiplica las unidades estimadas por la tarifa máxima; el máximo usa el
+  límite de unidades. El equilibrio por NFT redondea hacia arriba al wei.
+  **Calcular** vuelve a evaluar el lote guardado sin RPC: reventa neta por NFT
+  (descontá comisiones y gastos de salida) × NFT simulados − máximo con gas.
+  Es un escenario hipotético, no un precio de mercado, una ganancia realizada
+  ni una repetición del estado histórico de la cadena.
+- Para enviar por panel/API se exige además `manual.budget` positivo en la
+  moneda de la red. Se divide entre las wallets elegibles antes de firmar;
+  una subida del gas que exceda la parte de una wallet bloquea su firma.
+  La CLI también exige el presupuesto de valor y gas de ejecución por lote.
+
+El panel y la API usan simulación por defecto; el CLI tradicional sí carga sus
+wallets al arrancar. Para probar solo direcciones públicas usá el panel.
+
+## Controles y límites
+
+- **Comprobar preparación** en modo envío usa `preview: true` con las wallets
+  cargadas y el presupuesto del lote. Muestra las simulaciones y las exclusiones
+  por wallet; no firma ni reserva saldo. Con venta cerrada, tener permiso y
+  cupo no equivale a una simulación correcta. El envío vuelve a validar el lote.
+- El **límite acumulado** del panel se comparte entre pestañas del mismo
+  servidor por Chain ID. Si se deja vacío toma el presupuesto del primer lote
+  que llega a la firma. Se fija al reservar la primera firma; cada reserva suma
+  precio y gas de ejecución máximo y se conserva incluso ante errores o timeout.
+  No representa el gasto real. No cubre cargos adicionales de L1, otros procesos
+  ni la CLI. Reiniciar el servidor reinicia el límite, no los registros pendientes.
+- Se compara el hash del código desplegado al inicio, por wallet y antes de
+  firmar. Detecta cambios del código en esa dirección, no cambios internos de
+  estado ni actualizaciones de implementación detrás de un proxy.
+
+- Se consulta la red real del proveedor, se exige bytecode en el destino y se
+  comprueba la red de nuevo antes de firmar. En 10143 se exige el perfil de
+  `WhitelistTestNFT` y se usa únicamente `mint(uint256)`.
+- La cantidad es un entero de 1 a 100 y sigue sujeta a los límites del contrato.
+  Precio y gas se calculan en enteros. No se toma un precio de una URL como
+  autorización de gasto. El tope de gas en 10143 es 350 000 unidades × 250 gwei
+  (0,0875 MON por wallet); la tarifa efectiva puede ser inferior.
+- Los modos de envío vuelven a comprobar permisos y simulación. `instant` no
+  omite los controles. `mirror` usa un evento como aviso y no copia la operación
+  ajena. `stop` interrumpe la espera y evita nuevos envíos, no revierte los anteriores.
+- En la conexión se comprueban Chain ID y bloque. Ethereum, Base, Arbitrum,
+  Optimism y Polygon comparan su RPC público predeterminado con PublicNode.
+  Con un RPC propio solo se compara si indicás un segundo nodo. Se elige
+  la lectura más rápida entre nodos a un bloque o menos de la altura máxima
+  observada. Los ms son una muestra al conectar, no una garantía de inclusión.
+- En espera por contrato se pueden precodificar los argumentos por wallet.
+  La comprobación del precio, los permisos, la simulación y el gas se hace
+  al abrir. El tiempo de lote excluye la espera previa a la apertura.
+- El bloqueo de ejecución se identifica por red, contrato y cantidad. Antes del
+  envío se reserva por separado un archivo exclusivo en `.mint-pending/` por
+  red, contrato y wallet, con cantidad, nonce y hash, sin claves ni transacciones
+  firmadas. Cambiar la cantidad no desbloquea un intento incierto.
+- La exclusión `.signing` abarca la misma wallet y red incluso entre contratos.
+  Se relee el nonce antes de firmar. Al terminar el proceso, el sistema libera
+  los bloqueos de `.locks/` sin borrar el hash pendiente. Los archivos vacíos
+  de `.locks/` son permanentes: no borrarlos. Un bloqueo antiguo en la raíz
+  requiere revisión manual. Usar la misma versión y directorio en todas las
+  instancias; el bloqueo no coordina máquinas ni copias independientes.
+- Si falta la respuesta, en la siguiente consulta de ese contrato con las mismas
+  direcciones se revisan los pendientes **sin nuevos envíos para todo el lote**.
+  Un nonce consumido por sí solo no prueba éxito. Se exige el mismo hash y
+  recibo de reversión o éxito con tantos `Transfer` ERC-721 distintos desde
+  cero al destinatario como se pidieron. Se consulta también `ownerOf` por
+  token en el bloque del recibo. Si no hay acceso histórico, la propiedad
+  difiere o la evidencia no coincide, el intento
+  sigue bloqueado. No borrar los registros ni repetir desde otra copia del proyecto.
+- No hay reenvíos ni reemplazos automáticos. El monitor solo reintenta lecturas
+  transitorias, con espera creciente. Tras una confirmación completa, una nueva
+  orden explícita es otro mint si aún hay cupo. No ejecutar CLI y panel en paralelo
+  sobre la misma wallet ni alternar directorios: no comparten un gestor global de nonces.
+
+La ruta comprobada es este ERC-721. La detección genérica por URL no demuestra
+compatibilidad con SeaDrop, firmas, Merkle, proxies de contrato u otras ABI.
+Los protocolos con permisos o precio no verificables pueden quedar bloqueados.
+La VM no reproduce la disponibilidad del RPC real, la competencia entre usuarios,
+la finalidad de Monad ni cambios de estado entre simulación e inclusión.

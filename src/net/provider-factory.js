@@ -86,7 +86,9 @@ function makeHttpProvider(rpc, chainIdHint, proxyUrl = null) {
 
   if (!proxyUrl) {
     const network = chainIdHint ? { name: 'net-' + chainIdHint, chainId: chainIdHint } : undefined;
-    return new JsonRpcProvider(rpc, network, { staticNetwork: !!network });
+    // Do not use staticNetwork: getNetwork() must perform eth_chainId so a
+    // wrong RPC cannot masquerade as the selected network.
+    return new JsonRpcProvider(rpc, network);
   }
 
   // Custom FetchRequest that routes through the proxy
@@ -144,10 +146,13 @@ function makeWsProvider(wsRpc, chainIdHint) {
  * Timeout helper: race any provider call against a hard deadline.
  */
 async function withTimeout(promise, ms, label = 'RPC') {
-  return Promise.race([
-    promise,
-    new Promise((_, rej) => setTimeout(() => rej(new Error(`Timeout ${label} (${ms}ms)`)), ms))
-  ]);
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(`Timeout ${label} (${ms}ms)`)), ms); })
+    ]);
+  } finally { clearTimeout(timer); }
 }
 
 module.exports = { makeHttpProvider, makeWsProvider, withTimeout };
