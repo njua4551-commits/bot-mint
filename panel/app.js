@@ -630,26 +630,53 @@ async function checkBalances() {
   }
 }
 
+let linkVersion = 0;
+function resetLink() {
+  linkVersion++;
+  $('linkChoices').replaceChildren();
+  $('linkStatus').textContent = 'Usá un enlace público. Revisá el contrato antes de simular.';
+  $('btnScrape').disabled = false;
+}
+
 async function scrapeUrl() {
+  if (state.running) return;
   const url = $('launchpadUrl').value.trim();
-  if (!url) return log('Ingresa una URL primero', 'warn');
-  log(`🔍 Analizando ${url}...`, 'info');
+  resetLink();
+  const version = linkVersion;
+  const status = $('linkStatus');
   const network = state.currentNetwork;
-  const r = await api.post('/api/scrape', { url });
-  if (network !== state.currentNetwork || $('launchpadUrl').value.trim() !== url) return;
-  if (r.ok && r.params) {
-    log(`✓ Plataforma: ${r.platform} · contract: ${r.params.contract || 'no detectado'}`, 'ok');
-    if (r.params.contract) $('manualContract').value = r.params.contract;
-    $('manualPrice').value = '0';
-    $('manualSalt').value = r.params.salt || '';
-    $('manualSignature').value = r.params.signature || '';
-    $('manualProof').value = r.params.proof?.join(', ') || '';
-    $('manualLimit').value = r.params.limit || '';
-    $('manualTimestamp').value = r.params.timestamp || '';
-    updateSummary();
-  } else {
-    log('⚠️ No se pudo extraer info. Rellena el contrato manualmente.', 'warn');
-  }
+  if (!network || !url) { status.textContent = 'Conectá una red y pegá un enlace público.'; return; }
+  $('btnScrape').disabled = true;
+  status.textContent = 'Buscando contratos ERC-721 en la red conectada…';
+  const valid = () => version === linkVersion && network === state.currentNetwork && !state.running;
+  try {
+    const r = await api.post('/api/links', { url, chainId:network.chainId });
+    if (!valid()) return;
+    if (!r.ok || r.chainId !== network.chainId) { status.textContent = r.error || 'Revisá la red.'; return; }
+    if (!r.contracts.length) { status.textContent = `${r.platform}: sin ERC-721 visible. Probá el enlace del explorador o pegá el contrato oficial.`; return; }
+    status.textContent = `${r.platform} · ${network.name}${r.networkExplicit ? '' : ' (red elegida por vos)'}. ${r.contracts.length > 1 ? 'Hay varios contratos. ' : ''}Compará con la fuente oficial y elegí para simular.`;
+    for (const address of r.contracts) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = address;
+      button.onclick = () => {
+        if (!valid()) return;
+        $('toggleUrl').click();
+        for (const id of ['manualSalt','manualSignature','manualProof','manualLimit','manualTimestamp']) $(id).value = '';
+        $('manualPrice').value = '0';
+        $('manualContract').value = address;
+        $('preview').checked = true;
+        $('preview').dispatchEvent(new Event('change'));
+        $('preparation').hidden = $('lastReport').hidden = true;
+        $('mintFeedback').textContent = `${r.platform} · Contrato seleccionado. Máximo en cero: solo mint gratuito.`;
+        updateSummary();
+        $('manualContract').focus();
+      };
+      $('linkChoices').append(button);
+    }
+  } catch {
+    if (valid()) status.textContent = 'No se pudo analizar el enlace. Revisá la conexión y volvé a intentar.';
+  } finally { if (version === linkVersion) $('btnScrape').disabled = false; }
 }
 
 function mintError(message, field) {
@@ -667,6 +694,7 @@ async function startMint(checkOnly = false) {
     return;
   }
   const url = $('launchpadUrl').value.trim();
+  if (url) return mintError('Analizá el enlace y elegí el contrato, o quitá la URL.', 'btnScrape');
   const addresses = $('previewAddresses').value.trim().split(/\s+/).filter(Boolean);
   if (addresses.length) {
     if (!$('preview').checked || url) {
@@ -912,7 +940,9 @@ async function init(nets) {
   document.querySelectorAll('[data-close]').forEach(button => {
     button.addEventListener('click', () => button.closest('dialog').close());
   });
+  $('launchpadUrl').addEventListener('input', resetLink);
   $('toggleUrl').addEventListener('click', () => {
+    resetLink();
     const opening = $('urlRow').hidden;
     $('urlRow').hidden = !opening;
     $('toggleUrl').setAttribute('aria-expanded', String(opening));

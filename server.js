@@ -253,6 +253,25 @@ async function ensureNetworkForChain(chainName) {
   throw new Error(`La colección indica ${key}; la red conectada es ${state.networkKey}`);
 }
 
+const { discover: discoverLink } = require('./src/mint/links');
+let linking = false;
+app.post('/api/links', async (req, res) => {
+  const engine = state.engine;
+  if (linking || state.running || state.connecting || !engine || state.networkKey === 'custom' ||
+      req.body?.chainId !== state.network?.chainId || state.network.chainId === 10143) {
+    return res.status(409).json({ ok:false, error:'Conectá una red predefinida de producción y esperá a que termine la operación.' });
+  }
+  linking = true;
+  try {
+    const result = await discoverLink(req.body.url, engine);
+    if (engine !== state.engine || result.chainId !== req.body.chainId) throw Error();
+    res.json({ok:true,...result});
+  } catch (error) {
+    const safe = error.name === 'LinkError' ? error.message : 'No se pudo comprobar la red o el contrato.';
+    res.status(400).json({ok:false,error:safe});
+  } finally { linking = false; }
+});
+
 app.post('/api/scrape', async (req, res) => {
   try {
     const { url } = req.body || {};

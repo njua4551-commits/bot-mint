@@ -33,6 +33,24 @@ y bloquea el mint directo. Dirección y código verificado
 no sustituyen las credenciales oficiales. No se comprueba identidad fuera de cadena ni se generan permisos.
 Antes de operar fondos se requiere revisión especializada y prueba de la colección y fase concretas.
 
+### Encontrar la colección desde un enlace en el panel
+
+Conectá la red prevista, pulsá **Usar URL**, pegá el enlace público y elegí **Analizar**.
+El panel reconoce dominios de OpenSea, thirdweb, Manifold, Zora y Magic Eden. Busca primero
+red y dirección en la ruta. Para páginas sin dirección, el servidor consulta directamente
+el HTML o JSON público por HTTPS (sin cookies, wallet, proxy, parámetros, fragmentos ni
+redirecciones). El sitio puede ver la IP de salida. No uses enlaces de invitación privados.
+
+Se buscan campos de contrato y enlaces de exploradores conocidos. Si no aparece la red,
+se indica que la elegiste vos. Ante redes contradictorias, más de ocho candidatos o una
+comprobación ERC-721 fallida, revisá la fuente oficial. Las páginas que requieren JavaScript,
+sesión, parámetros o una API privada pueden no dar resultados. No se intenta eludir controles.
+
+Compará la dirección completa con la fuente oficial y seleccioná la correcta incluso si solo hay
+una. Se quita la URL y se reinician credenciales de fase y precio máximo. Se activa simulación;
+no se inicia una compra. ERC-721 no certifica autenticidad ni permisos. Este flujo es del panel
+en redes de producción predefinidas; CLI y API heredada de scraping conservan su comportamiento.
+
 ### Simulación de SeaDrop v1 por contrato
 
 En Ethereum, Base, Polygon, Arbitrum One y Monad, elegí **Simular** e indicá la colección,

@@ -178,6 +178,8 @@ details[open] { padding-bottom: 18px; }
 #accessGuide .icon { flex: none; margin-top: 2px; color: var(--accent); }
 #accessGuide p { margin: 4px 0 0; line-height: 1.5; color: var(--muted); }
 #preparedCount { font-variant-numeric: tabular-nums; }
+#linkChoices button { display: block; width: 100%; min-height: 44px; margin: 6px 0; padding: 10px; color: var(--accent); background: var(--field); border: 1px solid var(--edge); border-radius: 8px; font: .85rem/1.5 var(--mono); overflow-wrap: anywhere; text-align: left; cursor: pointer; }
+#linkChoices button:hover, #linkChoices button:focus-visible { border-color: var(--accent); }
 #preparedRows { margin: 8px 0 0; padding: 0; max-height: 164px; overflow: auto; }
 #preparedRows li { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); color: var(--warning); }
 #preparedRows li[data-status="ok"] { color: var(--green); }
