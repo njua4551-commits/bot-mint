@@ -1,5 +1,70 @@
 # Mint en redes EVM y pruebas en Monad Testnet
 
+## Acceso por wallet · revisión del 28 de diciembre de 2026
+
+En ERC-721 de mint directo, probá primero **Simular** con la dirección pública y la cantidad exacta.
+Una consulta positiva solo habilita la simulación. La ejecución vuelve a comprobar el acceso y el cupo.
+El bot distingue rechazo, cupo insuficiente, prueba mal formada, credencial faltante y consulta sin verificar.
+Una prueba manual corresponde a una sola wallet. En lotes con proveedor de credenciales se consulta
+cada dirección de nuevo. Si una falla, queda fuera. Espejo no admite URL ni credenciales.
+Con prueba Merkle se exige `verifyProof(address,bytes32[])` o su variante de argumentos invertidos.
+`canMint(address,uint256)` es otra consulta admitida para acceso directo. La primera consulta
+compatible no demuestra que se cumplan todas las condiciones: la simulación exacta sigue siendo obligatoria.
+
+### Contratos y actividad observada (lectura pública)
+
+[OpenSea](https://github.com/ProjectOpenSea/seadrop/blob/main/docs/Deployments.md) identifica
+`0x00005EA00Ac477B1030CE78506496e8C2dE24bf5` como distribuidor SeaDrop v1. **No pegarlo como colección**.
+Muestras de llamadas existentes; no acreditan una fase todavía abierta, seguridad o elegibilidad actual:
+
+| Red | Colección o referencia | Ruta observada |
+|---|---|---|
+| Ethereum | `0x90c2d7f8c62b1035da17fa5bb6f6323de64505b4` | [mintSigned](https://etherscan.io/tx/0x4eb0c03d2ec7a97b9a27840b7560e82477ff7bdc6f7bc611f490445caa24c77f) |
+| Base | `0x5f4ae72a258f5954d6603475785a79ef8cd1ba8d` | [mintPublic](https://basescan.org/tx/0x5aca6d26a030dda17cf6d78153847893e569af50aaa52e1ecfd0fd6350c55c05) |
+| Polygon | `0x646017284c01e899cffc7031b48f6318b9f7a83b` | [mintPublic](https://polygonscan.com/tx/0xbc29b90c2b7d49958cc2e0318b1311e45ecd2755352903ea9e03976016e2fb17) |
+| Monad | `0xd600ef4fc2a6b69fb311c0d5a358d9858a3dc914` | [mintPublic](https://monadscan.com/tx/0xe0a302489da0da9f3787b9f368b28e5deae94953d20adbba79e763c55ff8253a) |
+| Arbitrum One | [ABI del distribuidor en Sourcify](https://sourcify.dev/server/v2/contract/42161/0x00005EA00Ac477B1030CE78506496e8C2dE24bf5?fields=abi) | Lista, firma, tenencia y pública; sin comprobar una colección activa |
+
+[SeaDrop](https://github.com/ProjectOpenSea/seadrop/blob/main/src/SeaDrop.sol) separa lista Merkle,
+firma autorizada, tenencia de otro NFT y venta pública. En [thirdweb Drop](https://github.com/thirdweb-dev/contracts/blob/main/contracts/extension/Drop.sol)
+la prueba puede cambiar precio y cupo; una prueba incorrecta puede dejar vigentes las condiciones públicas.
+Ante ausencia de `mintPrice`, el motor busca indicios (`getMintStats` o `getActiveClaimConditionId`)
+y bloquea el mint directo. Dirección y código verificado
+no sustituyen las credenciales oficiales. No se comprueba identidad fuera de cadena ni se generan permisos.
+Antes de operar fondos se requiere revisión especializada y prueba de la colección y fase concretas.
+
+### Simulación de SeaDrop v1 por contrato
+
+En Ethereum, Base, Polygon, Arbitrum One y Monad, elegí **Simular** e indicá la colección,
+tu dirección pública, cantidad y precio máximo. Si no existe `mintPrice()` y responde
+[`getMintStats`](https://github.com/ProjectOpenSea/seadrop/blob/main/src/ERC721SeaDrop.sol),
+el bot consulta el distribuidor estándar de OpenSea. Verifica presencia de código, horario del
+último bloque, precio, suministro, cupo por wallet y un único destinatario de comisión permitido.
+Relee la configuración antes de simular `mintPublic` y estima el gas sobre el distribuidor.
+El pagador simulado recibe los NFT. No se firma ni se habilita el envío.
+
+Si hay raíz Merkle, firmantes o colecciones de acceso configuradas, el registro indica cuáles
+y detiene la ruta pública aunque pudiera estar abierta. Su configuración no demuestra que la
+wallet esté incluida ni que esas fases sigan activas. Una simulación sin reversión tampoco
+certifica el código, la seguridad o la entrega futura. Pruebas locales con contratos simulados.
+
+### Simulación de thirdweb Drop por contrato
+
+Usá **Simular** con la dirección del ERC-721, tu dirección pública, cantidad y precio máximo.
+El adaptador lee la fase activa del [formato multifase](https://github.com/thirdweb-dev/contracts/blob/main/contracts/extension/interface/IClaimCondition.sol)
+y consulta `verifyClaim` con el mismo destinatario, cantidad, moneda, precio y prueba que usa al simular
+[`claim`](https://github.com/thirdweb-dev/contracts/blob/main/contracts/extension/interface/IDrop.sol).
+Si existe raíz Merkle, ingresá la prueba oficial y el límite exacto de la hoja para una sola wallet.
+Exige `isOverride=true` incluso cuando el contrato permitiría comprar por la vía pública.
+Sin raíz solo admite fase pública sin credenciales. Si cambia la fase, el suministro u otra condición
+comprobada durante la simulación se descarta el resultado.
+
+Solo moneda nativa y precio heredado de la fase (hoja con precio `MaxUint256` y moneda `ZeroAddress`).
+Quedan fuera las pruebas vacías con raíz activa, descuentos personalizados, ERC-20, firmas,
+datos adicionales, espera de fases futuras y envío real. Verificación local con respuestas ABI
+simuladas; no garantiza disponibilidad ni identidad del contrato. El chequeo manual de whitelist
+por separado no simula `claim`.
+
 La versión local se probó sin red. El [contrato de prueba](contracts/README.md)
 todavía no tiene dirección en Monad. No se necesita una clave para comprobar la lista.
 

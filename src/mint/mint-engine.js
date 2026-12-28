@@ -5,18 +5,25 @@ const { emit, short, broadcast } = require('../util/logger');
 const { OperationLock } = require('./operation-lock');
 const { Pending, resolveKnownTransaction } = require('./pending');
 const preparedCalls = Symbol('preparedCalls');
+const drop = require('./drop-preview');
+const seaDrop = require('./seadrop-preview');
 const { validateQuantity, priceLimit, verifyTestContract } = require('./validation');
 
 const SALE = ['saleActive', 'mintActive', 'isMintActive', 'hasStarted', 'saleIsActive',
   'publicSaleActive', 'presaleActive'];
 const WL = ['isWhitelisted', 'whitelisted', 'canMint', 'eligibleFor'];
 const DEFAULT_MINT_ABI = [
+  ...drop.abi,
   'function supportsInterface(bytes4) view returns (bool)',
   ...['mint(uint32,uint32,bytes32[],uint256,bytes)', 'mint(uint256,bytes32[])',
     'mint(uint256)', 'publicMint(uint256)', 'mint()', 'claim(uint256,bytes32[])',
     'safeMint(uint256)', 'whitelistMint(uint256,bytes32[])', 'mintAllowlist(uint256,bytes32[])']
     .map(sig => `function ${sig} payable`),
   ...WL.map(name => `function ${name}(address) view returns (bool)`),
+  'function canMint(address,uint256) view returns (bool)',
+  'function merkleRoot() view returns (bytes32)',
+  'function getMintStats(address) view returns (uint256,uint256,uint256)',
+  'function getActiveClaimConditionId() view returns (uint256)',
   'function whitelist(address) view returns (uint256)',
   'function getWhitelistLimit(address) view returns (uint256)',
   'function verifyProof(address,bytes32[]) view returns (bool)',
@@ -43,10 +50,17 @@ async function optional(contract, method, ...args) {
   }
 }
 
+function hasCredentials(params) {
+  return !!(params.proof?.length || (params.signature && params.signature !== '0x'));
+}
+
 function forWallet(params, address) {
-  const data = params.perWalletData?.[address.toLowerCase()] || {};
-  return { ...params, proof: data.proof ?? params.proof, signature: data.signature ?? params.signature,
-    timestamp: data.timestamp ?? params.timestamp, limit: data.limit ?? params.limit };
+  if (!params.perWalletData) return params;
+  const data = params.perWalletData[address.toLowerCase()];
+  return { ...params, proof: data?.proof, signature: data?.signature,
+    timestamp: data?.timestamp, limit: data?.limit, merkleRoot: data?.merkleRoot ?? params.merkleRoot,
+    accessFailed: data?.accessFailed,
+    missingAccess: !data || (!data.proof?.length && (!data.signature || data.signature === '0x')) };
 }
 
 class MintEngine {
@@ -155,30 +169,59 @@ class MintEngine {
   }
 
   async checkWalletWhitelist(address, contract, params = {}) {
-    const checks = (params.testOnly ? ['isWhitelisted'] : WL).map(name => [name, address]);
+    const deny = (code, reason) => ({ hasWL: false, code, method: 'no-check', reason });
+    const quantity = validateQuantity(params.quantity ?? 1);
+    const checks = [];
+    if (params.testOnly) checks.push(['isWhitelisted', address]);
     if (!params.testOnly) {
-      checks.push(['whitelist', address], ['getWhitelistLimit', address]);
-      if (params.proof?.length) checks.push(['verifyProof(address,bytes32[])', address, params.proof],
+      if (params.accessFailed) return deny('UNVERIFIED', 'No se pudo consultar el acceso de esta wallet');
+      if (params.proof != null && (!Array.isArray(params.proof) || params.proof.length > 64 ||
+          !params.proof.every(item => typeof item === 'string' && ethers.isHexString(item, 32)))) {
+        return deny('INVALID_PROOF', 'Prueba Merkle con formato inválido');
+      }
+      if (params.missingAccess || (params.merkleRoot && params.merkleRoot !== ethers.ZeroHash && !params.proof?.length)) {
+        return deny('MISSING_ACCESS', 'Falta la prueba o firma oficial de esta wallet');
+      }
+      if (params.proof?.length) {
+        checks.push(['verifyProof(address,bytes32[])', address, params.proof],
         ['verifyProof(bytes32[],address)', params.proof, address]);
+      } else {
+        checks.push(['isWhitelisted', address], ['whitelisted', address],
+          ['canMint(address,uint256)', address, quantity], ['canMint(address)', address],
+          ['eligibleFor', address], ['whitelist', address], ['getWhitelistLimit', address]);
+      }
     }
     for (const [method, ...args] of checks) {
       const result = await optional(contract, method, ...args);
       if (result === undefined) continue;
+      if (typeof result !== 'boolean' && typeof result !== 'bigint') return deny('UNVERIFIED', 'Respuesta de acceso inválida');
       const hasWL = result === true || (typeof result === 'bigint' && result > 0n);
-      return { hasWL, method, reason: hasWL ? 'Autorizada' : 'Fuera de la lista' };
+      if (method === 'getWhitelistLimit' && hasWL && result < BigInt(quantity)) {
+        return deny('QUOTA', 'Cupo de la lista insuficiente');
+      }
+      return { hasWL, method, code: hasWL ? 'ALLOWED' : 'DENIED',
+        reason: hasWL ? 'Acceso verificado; falta simular' : method.startsWith('verifyProof')
+          ? 'Prueba rechazada para esta wallet' : method.startsWith('canMint') ? 'Mint no permitido ahora' : 'Fuera de la lista' };
     }
-    return { hasWL: false, method: 'no-check', reason: 'Autorización sin verificar' };
+    if (!params.testOnly && !params.proof?.length && !params.signature) {
+      const root = await optional(contract, 'merkleRoot');
+      if (root && root !== ethers.ZeroHash) return deny('MISSING_ACCESS', 'Falta la prueba Merkle oficial de esta wallet');
+    }
+    return deny('UNVERIFIED', 'Autorización sin verificar; se requiere un método compatible con la colección');
   }
 
   async checkEligibility(contract, address, params, quantity) {
-    const wl = await this.checkWalletWhitelist(address, contract, params);
-    if (!wl.hasWL) throw new Error(wl.reason);
+    if (params[drop.phaseKey]?.seaDrop) return seaDrop.verify(contract, address, quantity, params[drop.phaseKey]);
+    if (params[drop.phaseKey]) return drop.verify(contract, address, params, quantity);
+    const wl = await this.checkWalletWhitelist(address, contract, { ...params, quantity });
+    if (!wl.hasWL) throw Object.assign(new Error(wl.reason), { accessCode: wl.code });
     const max = await optional(contract, 'maxPerWallet');
     if (max != null || params.testOnly) {
       const used = await optional(contract, 'mintedBy', address);
       if (used == null || max == null) throw new Error('Cupo sin verificar');
-      if (used + BigInt(quantity) > max) throw new Error('Cupo de la wallet insuficiente');
+      if (used + BigInt(quantity) > max) throw Object.assign(new Error('Cupo de la wallet insuficiente'), { accessCode: 'QUOTA' });
     }
+    return wl;
   }
 
   async readBatch(items, read, tolerate = false) {
@@ -197,12 +240,17 @@ class MintEngine {
   }
 
   async filterWhitelistedWallets(wallets, contract, params, quantity = 1) {
+    if (!params.testOnly && !params.perWalletData && wallets.length > 1 && hasCredentials(params)) {
+      return { usable: [], skipped: wallets.map(({ address }) => ({ address, code: 'MISSING_ACCESS',
+        reason: 'Falta la prueba o firma individual: seleccioná una sola wallet para el acceso manual' })) };
+    }
     const checks = await this.readBatch(wallets, w =>
       this.checkEligibility(contract, w.address, forWallet(params, w.address), quantity), true);
     const usable = [], skipped = [];
     checks.forEach((r, i) => {
       if (r.status === 'fulfilled') usable.push(wallets[i]);
-      else skipped.push({ address: wallets[i].address, reason: r.reason.message });
+      else skipped.push({ address: wallets[i].address, code: r.reason?.accessCode || 'UNVERIFIED',
+        reason: r.reason?.message || 'Consulta de acceso fallida' });
     });
     return { usable, skipped };
   }
@@ -224,7 +272,21 @@ class MintEngine {
   }
 
   async readPrice(contract, params) {
-    const price = await contract.mintPrice();
+    const price = await optional(contract, 'mintPrice');
+    if (price == null && !params.testOnly) {
+      const stats = await optional(contract, 'getMintStats', ethers.ZeroAddress);
+      if (stats != null) {
+        const phase = await seaDrop.inspect(contract, params, this.net.chainId);
+        if (stats[1] >= stats[2]) throw new Error('Suministro insuficiente');
+        params[drop.phaseKey] = { ...phase, remaining: stats[2] - stats[1] };
+        return phase.price;
+      }
+      const id = await optional(contract, 'getActiveClaimConditionId');
+      if (id != null) {
+        params[drop.phaseKey] = await drop.phase(contract, id, params);
+        return params[drop.phaseKey].price;
+      }
+    }
     if (typeof price !== 'bigint' || price < 0n) throw new Error('Precio sin verificar');
     if (price > priceLimit(params.price)) throw new Error(`Precio ${ethers.formatEther(price)} superior al máximo autorizado`);
     if (params.unitWei != null && params.unitWei !== price) throw new Error('El precio cambió');
@@ -288,19 +350,24 @@ class MintEngine {
     }
     const contract = new ethers.Contract(target, DEFAULT_MINT_ABI, this.provider);
     await this.verifyCollection(contract);
-    const status = await this.checkMintAvailability(contract, quantity, params.testOnly);
+    const status = params[drop.phaseKey] ? { available: true } : await this.checkMintAvailability(contract, quantity, params.testOnly);
     if (!status.available) throw new Error(status.reason);
     const local = forWallet(params, address);
-    await this.checkEligibility(contract, address, local, quantity);
+    const checked = await this.checkEligibility(contract, address, local, quantity);
     const gas = await this.computeGasConfig(mode);
     const rate = gas.maxFeePerGas ?? gas.gasPrice;
     if (!params.preview && params.feeCeiling != null && rate > params.feeCeiling) {
       throw new Error('El gas subió por encima del presupuesto por wallet');
     }
-    const sim = await this.simulateMint(contract, wallet, local, quantity);
+    const phase = local[drop.phaseKey];
+    let sim;
+    if (phase?.seaDrop) sim = await seaDrop.simulate(contract, address, quantity, local, phase);
+    else if (phase) sim = await drop.simulate(contract, address, local, checked);
+    else sim = await this.simulateMint(contract, wallet, local, quantity);
     if (!sim.ok) throw new Error('Simulación revertida; envío cancelado');
     const data = sim.data;
-    const tx = { to: target, chainId, data, value: sim.value, ...gas };
+    if (phase && !params.preview) throw new Error('Adaptador exclusivo de simulación');
+    const tx = { to: sim.to ?? target, chainId, data, value: sim.value, ...gas };
     const [balance, estimate, nonce] = await Promise.all([
       this.provider.getBalance(address, 'pending'),
       this.provider.estimateGas({ ...tx, from: address }),
@@ -403,11 +470,16 @@ class MintEngine {
       }
       const contract = new ethers.Contract(target, DEFAULT_MINT_ABI, this.provider);
       await this.verifyCollection(contract);
-      params = { ...params, contract: target, unitWei: await this.readPrice(contract, params) };
+      params.contract = target;
+      params.unitWei = await this.readPrice(contract, params);
       emit(`Precio por NFT: ${ethers.formatEther(params.unitWei)} ${this.net.currency || ''}`, 'info');
-      let status = await this.checkMintAvailability(contract, quantity, params.testOnly);
+      const phase = params[drop.phaseKey];
+      if (phase) emit(phase.seaDrop ? 'SeaDrop v1 · simulación pública' : `Fase de claim ${phase.id} · solo simulación`, 'info');
+      let status = phase ? { available: true, reason: phase.seaDrop ? 'SeaDrop público · solo simulación' : `Fase de claim ${phase.id} · solo simulación`,
+        remaining: String(phase.remaining) } : await this.checkMintAvailability(contract, quantity, params.testOnly);
       broadcast('availability', status);
-      if (status.wait && !params.mintPageUrl && (mode === 'watch' || (mode === 'monitor' && !params.preview))) {
+      if (status.wait && !params.mintPageUrl && !params.perWalletData && !params.proof?.length && !params.signature &&
+          (mode === 'watch' || (mode === 'monitor' && !params.preview))) {
         // Only encode static arguments. Price, eligibility, nonce and fees remain live.
         params[preparedCalls] = new Map(wallets.map(({ address }) => [
           address.toLowerCase(), this.buildCandidates(forWallet(params, address), quantity)
@@ -438,9 +510,11 @@ class MintEngine {
         const endpoint = await this.backendFetcher.detectEndpoint(params.mintPageUrl);
         if (endpoint) {
           params.perWalletData = {};
-          await this.readBatch(wallets, async (w, walletIndex) => {
-            params.perWalletData[w.address.toLowerCase()] =
-              await this.backendFetcher.fetchForWallet(w.address, endpoint, { walletIndex });
+          const access = await this.readBatch(wallets, (w, walletIndex) =>
+            this.backendFetcher.fetchForWallet(w.address, endpoint, { walletIndex, fresh: true }), true);
+          access.forEach((result, i) => {
+            params.perWalletData[wallets[i].address.toLowerCase()] =
+              result.status === 'fulfilled' ? result.value : { accessFailed: true };
           });
         }
       }
@@ -482,7 +556,11 @@ class MintEngine {
   }
 
   // An external mint is only a trigger. Never replay another wallet's calldata or fees.
-  async runMirrorMint({ contractAddress, wallets, quantity = 1, price = '0', preview = true, budget, reserveCost }) {
+  async runMirrorMint(options) {
+    if (hasCredentials(options) || options.perWalletData || options.mintPageUrl) {
+      throw new Error('El modo espejo no admite credenciales individuales ni URL; usá la simulación directa');
+    }
+    const { contractAddress, wallets, quantity = 1, price = '0', preview = true, budget, reserveCost } = options;
     validateQuantity(quantity);
     await this.verifyProviderNetwork();
     const params = { price, preview, budget, reserveCost, testOnly: this.net.chainId === 10143 };

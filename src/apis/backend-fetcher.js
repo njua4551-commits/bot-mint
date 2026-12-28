@@ -353,13 +353,13 @@ class BackendFetcher {
    * Devuelve un objeto normalizado: { salt, signature, proof, timestamp, nonce, merkleRoot, limit }.
    * Cachea por wallet (dentro de cache_ttl_ms).
    */
-  async fetchForWallet(walletAddress, endpoint, { walletIndex = 0, extraBody = {} } = {}) {
+  async fetchForWallet(walletAddress, endpoint, { walletIndex = 0, extraBody = {}, fresh = false } = {}) {
     if (!walletAddress) throw new Error('fetchForWallet: falta walletAddress');
     if (!endpoint || !endpoint.url) throw new Error('fetchForWallet: falta endpoint');
     const key = walletAddress.toLowerCase();
 
     const cached = this._cacheByWallet.get(key);
-    if (cached && (Date.now() - cached.at) < this.cfg.cache_ttl_ms && cached.endpoint === endpoint.url) {
+    if (!fresh && cached && (Date.now() - cached.at) < this.cfg.cache_ttl_ms && cached.endpoint === endpoint.url) {
       emit(`   💾 Cache backend: ${walletAddress.slice(0, 8)}...`, 'dim');
       return cached.data;
     }

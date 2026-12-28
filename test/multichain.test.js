@@ -100,6 +100,188 @@ function fixture(t, net, legacy = false) {
   return { flags, request, provider, engine, calls, signed, sent, send };
 }
 
+const witness = ['0x' + 'ab'.repeat(32)];
+test('la guía de acceso guarda solo categorías, nunca la prueba ni errores RPC', () => {
+  const report = result => assess({chainId:8453,currency:'ETH',quantity:1,contract},result);
+  const blocked = report({error:`SeaDrop: acceso configurado por lista Merkle ${witness[0]}`});
+  assert.equal(blocked.hint,'seadrop-private');
+  assert(!JSON.stringify(blocked).includes(witness[0]));
+  assert.equal(report({skipped:[{address,code:'INVALID_PROOF'}]}).hint,'merkle');
+  assert.equal(report({skipped:[{address,code:'DENIED'}]}).hint,'denied');
+  assert.equal(report({error:'consulta interrumpida'}).hint,'unknown');
+});
+test('SeaDrop: detecta rutas y simula solo fase pública inequívoca en el distribuidor', async t => {
+  const f = fixture(t, resolveNetwork('monad'));
+  const router = '0x00005ea00ac477b1030ce78506496e8c2de24bf5';
+  const api = new Interface([
+    'function getPublicDrop(address) view returns ((uint80,uint48,uint48,uint16,uint16,bool))',
+    'function getAllowListMerkleRoot(address) view returns (bytes32)',
+    ...['getSigners','getTokenGatedAllowedTokens','getAllowedFeeRecipients'].map(n => `function ${n}(address) view returns (address[])`),
+    'function mintPublic(address,address,address,uint256) payable'
+  ]);
+  const original = f.provider.call;
+  let root = '0x'+'00'.repeat(32), minted = 0, price = 3, timestamp = 120, calls = 0;
+  let signers = [], tokens = [], fees = ['0x'+'4'.repeat(40)];
+  f.provider.getBlock = async () => ({timestamp,baseFeePerGas:1n});
+  f.provider.call = async tx => {
+    if (tx.to.toLowerCase() === router) {
+      const {name,args,fragment} = api.parseTransaction(tx);
+      assert.equal(args[0], contract);
+      if (name === 'mintPublic') {
+        assert.equal(args[2], ZeroAddress);
+        assert.equal(tx.from, address);
+        assert.equal(tx.value, 3n);
+        calls++;
+        return '0x';
+      }
+      return api.encodeFunctionResult(fragment, [{ getPublicDrop:[price,100,200,2,250,true],
+        getSigners:signers, getTokenGatedAllowedTokens:tokens, getAllowListMerkleRoot:root,
+        getAllowedFeeRecipients:fees }[name]]);
+    }
+    const {name,fragment} = abi.parseTransaction(tx);
+    if (name === 'mintPrice') return '0x';
+    if (name === 'getMintStats') return abi.encodeFunctionResult(fragment,[minted,8,10]);
+    return original(tx);
+  };
+  const run = (params = {}) => f.engine.runWithMonitoring({ ...f.request, mode:'safe',
+    params:{...f.request.params,...params} });
+  assert.equal((await run()).simulated.length,1);
+  assert.equal(f.calls[0].to.toLowerCase(),router);
+  minted = 2;
+  assert.equal((await run()).skipped.length,1);
+  minted = 0;
+  await assert.rejects(run({preview:false}), /SeaDrop/);
+  await assert.rejects(run({proof:witness}), /SeaDrop/);
+  root = witness[0];
+  await assert.rejects(run(), /Merkle/);
+  root = '0x'+'00'.repeat(32);
+  signers = [address];
+  await assert.rejects(run(), /firma oficial/);
+  signers = [];
+  tokens = [contract];
+  await assert.rejects(run(), /tenencia de NFT/);
+  tokens = [];
+  fees.push(address);
+  await assert.rejects(run(), /ambiguo/);
+  fees.pop();
+  price = 4;
+  await assert.rejects(run(), /superior/);
+  price = 3;
+  timestamp = 201;
+  await assert.rejects(run(), /cerrada/);
+  assert.equal(calls,1);
+  assert.equal(f.sent.length + f.signed.length,0);
+});
+test('Drop: verifica fase, cuenta y precio exactos, sin aceptar condiciones públicas de respaldo', async t => {
+  const f = fixture(t, resolveNetwork('base'));
+  const native = '0x'+'ee'.repeat(20);
+  const original = f.provider.call;
+  let override = true, phase = 7n, root = witness[0], changed = false, claims = 0;
+  f.provider.call = async tx => {
+    const { name, args, fragment } = abi.parseTransaction(tx);
+    const encode = v => abi.encodeFunctionResult(fragment, [v]);
+    switch (name) {
+      case 'mintPrice': case 'getMintStats': return '0x';
+      case 'getActiveClaimConditionId': return encode(phase);
+      case 'getClaimConditionById': return encode([0, 10, 2, 1, root, 3, native, '']);
+      case 'verifyClaim':
+        assert.equal(args[1], address);
+        assert.equal(args[4], 3n);
+        return encode(override);
+      case 'claim':
+        assert.equal(tx.from, address);
+        assert.equal(tx.value, 3n);
+        assert.equal(args[0], address);
+        if (changed) phase++;
+        claims++;
+        return '0x';
+      default: return original(tx);
+    }
+  };
+  const run = (params = {}) => f.engine.runWithMonitoring({ ...f.request, mode:'safe',
+    params: { ...f.request.params, proof: witness, limit: 2, ...params } });
+  assert.equal((await run()).simulated.length, 1);
+  override = false;
+  assert.equal((await run()).simulated.length, 0);
+  assert.equal((await run({proof:[]})).simulated.length, 0);
+  assert.equal(claims, 1);
+  await assert.rejects(run({preview:false}), /claim/);
+  root = '0x'+'00'.repeat(32);
+  assert.equal((await run()).simulated.length, 0);
+  assert.equal((await run({proof:[],limit:0})).simulated.length, 1);
+  changed = true;
+  assert.equal((await run({proof:[],limit:0})).simulated.length, 0);
+  assert.equal(f.sent.length + f.signed.length, 0);
+});
+test('una prueba manual no se comparte entre wallets ni se descarta en espejo', async t => {
+  const f = fixture(t, resolveNetwork('base'));
+  const wallets = [...f.request.wallets, { address: '0x'+'3'.repeat(40) }];
+  const result = await f.engine.filterWhitelistedWallets(wallets, {
+    'verifyProof(address,bytes32[])': async () => true
+  }, { proof: witness });
+  assert.deepEqual(result.skipped.map(w => w.code), ['MISSING_ACCESS','MISSING_ACCESS']);
+  await assert.rejects(f.engine.runMirrorMint({ contractAddress: contract, wallets, proof: witness }), /espejo/i);
+});
+test('contratos con distribuidor o fases: diagnóstico sin caer en mint directo', async t => {
+  const { engine } = fixture(t, resolveNetwork('ethereum'));
+  await assert.rejects(engine.readPrice({ getMintStats: async () => [0n, 10n, 100n] }, {}), /SeaDrop/);
+  await assert.rejects(engine.readPrice({ getActiveClaimConditionId: async () => 0n }, {}), /claim/);
+  const reader = { merkleRoot: async () => witness[0] };
+  assert.equal((await engine.checkWalletWhitelist(address, reader)).code, 'MISSING_ACCESS');
+});
+test('prueba individual: un error, una ausencia o una prueba inválida no contaminan el lote', async t => {
+  const { engine } = fixture(t, resolveNetwork('base'));
+  const wallets = ['1','2','3','4','5'].map(x => ({ address: '0x' + x.repeat(40) }));
+  const perWalletData = {
+    [wallets[0].address]: { proof: witness },
+    [wallets[1].address]: { proof: ['0x01'] },
+    [wallets[2].address]: { proof: witness },
+    [wallets[3].address]: { proof: witness }
+  };
+  const checked = [];
+  const reader = {
+    isWhitelisted: async () => true,
+    'verifyProof(address,bytes32[])': async (who, proof) => {
+      checked.push(who);
+      assert.deepEqual(proof, witness);
+      if (who === wallets[2].address) throw new Error('RPC');
+      return who === address;
+    }
+  };
+  const { usable, skipped } = await engine.filterWhitelistedWallets(wallets, reader, { perWalletData, proof: witness }, 1);
+  assert.deepEqual(usable, [wallets[0]]);
+  assert.deepEqual(skipped.map(x => x.code), ['INVALID_PROOF','UNVERIFIED','DENIED','MISSING_ACCESS']);
+  assert.equal(checked.length, 3);
+});
+
+test('cupo dependiente de cantidad y prueba ausente no autorizan una ruta pública', async t => {
+  const { engine } = fixture(t, resolveNetwork('polygon'));
+  const reader = { 'canMint(address,uint256)': async (who, n) => who === address && n === 1 };
+  assert.equal((await engine.checkWalletWhitelist(address, reader, { quantity: 1 })).hasWL, true);
+  assert.equal((await engine.checkWalletWhitelist(address, reader, { quantity: 2 })).code, 'DENIED');
+  assert.equal((await engine.checkWalletWhitelist(address, {}, { merkleRoot: witness[0] })).code, 'MISSING_ACCESS');
+  assert.equal((await engine.checkWalletWhitelist(address, {}, { proof: witness })).code, 'UNVERIFIED');
+});
+
+test('la consulta de acceso de una wallet fallida no cancela las demás', async t => {
+  const f = fixture(t, resolveNetwork('arbitrum'));
+  f.engine.backendFetcher = { detectEndpoint: async () => ({}), fetchForWallet: async who => {
+    if (who !== address) throw Error('sin respuesta');
+    return { proof: witness };
+  }};
+  const original = f.provider.call;
+  f.provider.call = async tx => {
+    if (abi.parseTransaction(tx).name === 'verifyProof') return zeroPadValue('0x01',32);
+    return original(tx);
+  };
+  const result = await f.engine.runWithMonitoring({ ...f.request, mode:'safe',
+    wallets: [...f.request.wallets, { address: '0x'+'3'.repeat(40) }],
+    params: { ...f.request.params, mintPageUrl: 'https://example.invalid' } });
+  assert.equal(result.simulated.length, 1);
+  assert.equal(result.skipped[0].code, 'UNVERIFIED');
+  assert.equal(f.sent.length, 0);
+});
+
 test('direcciones públicas: vigilar y simular en distintas EVM, nunca acreditar el perfil de Monad', async t => {
   for (const key of ['ethereum', 'base', 'polygon', 'monad', 'sepolia', 'custom']) {
     const net = resolveNetwork(key, key === 'custom' ? custom : {});

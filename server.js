@@ -426,7 +426,7 @@ app.post('/api/mint', async (req, res) => {
 
       paperInput.contract = params.contract;
       const result = mode === 'mirror'
-        ? await state.engine.runMirrorMint({ contractAddress: params.contract, price: params.price, budget: params.budget, reserveCost, preview, wallets, quantity })
+        ? await state.engine.runMirrorMint({ ...params, contractAddress: params.contract, wallets, quantity })
         : await state.engine.runWithMonitoring({ params, wallets, quantity, mode: executionMode });
       broadcast('run-complete', paperResult(paperInput, result));
     } catch (e) {
@@ -495,15 +495,26 @@ app.post('/api/config', (req, res) => {
 app.post('/api/whitelist/check', async (req, res) => {
   try {
     if (!state.engine || !state.provider) return res.status(400).json({ ok: false, error: 'red no conectada' });
-    const { contract, proof } = req.body || {};
+    const { contract, proof, quantity = 1 } = req.body || {};
+    try { validateQuantity(quantity); } catch (e) { return res.status(400).json({ ok: false, error: e.message }); }
     if (!contract) return res.status(400).json({ ok: false, error: 'falta contract' });
     if (state.wallets.count() === 0) return res.status(400).json({ ok: false, error: 'sin wallets' });
-    await state.engine.verifyProviderNetwork();
-    await state.engine.validateContractAddress(contract, state.network.chainId === 10143);
-    const c = new ethers.Contract(contract, require('./src/mint/mint-engine').DEFAULT_MINT_ABI, state.provider);
-    const rows = await Promise.all(state.wallets.wallets.map(async (w) => {
-      const r = await state.engine.checkWalletWhitelist(w.address, c, { proof: proof || [] });
-      return { address: w.address, ...r };
+    const { engine, provider } = state;
+    const wallets = [...state.wallets.wallets];
+    if (proof?.length && wallets.length > 1) {
+      return res.status(400).json({ ok: false, error: 'Una prueba manual requiere una sola wallet' });
+    }
+    const testOnly = (await engine.verifyProviderNetwork()) === 10143;
+    const target = await engine.validateContractAddress(contract, testOnly);
+    const c = new ethers.Contract(target, require('./src/mint/mint-engine').DEFAULT_MINT_ABI, provider);
+    await engine.verifyCollection(c);
+    const checks = await engine.readBatch(wallets, w =>
+      engine.checkEligibility(c, w.address, { proof: proof ?? [], testOnly }, quantity), true);
+    const rows = checks.map((entry, i) => ({
+      address: wallets[i].address,
+      ...(entry.status === 'fulfilled' ? entry.value : { hasWL: false,
+        code: entry.reason?.accessCode || 'UNVERIFIED',
+        reason: entry.reason?.accessCode ? entry.reason.message : 'No se pudo comprobar el acceso o cupo' })
     }));
     res.json({ ok: true, results: rows });
   } catch (e) {

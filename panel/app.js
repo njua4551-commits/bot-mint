@@ -171,7 +171,25 @@ function displayLimit(limit) {
     : 'Se fija al iniciar la primera firma y dura hasta reiniciar el servidor.';
 }
 
+const accessGuides = new Map([
+  ['pending', ['Confirmación pendiente', 'Revisá la transacción anterior en el explorador antes de volver a intentar.']],
+  ['seadrop-private', ['SeaDrop · acceso privado', 'Consultá en el registro qué exige la colección: lista, firma o tenencia de NFT. Usá el sitio oficial para esa fase.']],
+  ['seadrop', ['SeaDrop · fase pública', 'Solo simulación. Revisá el precio y el gas en el informe. El bot no envía por esta vía.']],
+  ['thirdweb', ['Formato thirdweb · por fases', 'Solo simulación. Confirmá la fase y el cupo en la colección antes de continuar.']],
+  ['merkle', ['Revisá la prueba Merkle', 'Usá la prueba oficial de esa wallet y fase. Pegala en Prueba Merkle y simulá con una sola dirección.']],
+  ['credential', ['Falta la autorización individual', 'Pedí la prueba o firma en el sitio oficial. Para ingresarla a mano, seleccioná una sola wallet.']],
+  ['quota', ['Cupo insuficiente', 'Comprobá cuántos NFT le quedan a cada wallet y ajustá la cantidad.']],
+  ['denied', ['Acceso rechazado', 'Verificá la dirección y la fase en el sitio oficial. Las wallets rechazadas quedan fuera del lote.']],
+  ['unknown', ['Verificación incompleta', 'Revisá el motivo en el informe y comprobá la red y el contrato antes de repetir la simulación.']],
+  ['direct', ['Mint directo · simulación', 'Revisá los resultados por wallet y el coste máximo con gas. La disponibilidad puede cambiar.']]
+]);
+
 function showPreparation(report) {
+  const guide = accessGuides.get(report.hint);
+  $('accessGuide').hidden = !guide;
+  $('accessTitle').textContent = guide?.[0] || '';
+  $('accessNext').textContent = guide?.[1] || '';
+  $('preparedCount').hidden = !report.rows.length;
   const ready = report.rows.filter(row => row.status === 'ok').length;
   $('preparedCount').textContent = `${ready} de ${report.rows.length} con simulación correcta`;
   $('preparedRows').replaceChildren(...report.rows.map(row => {
@@ -186,7 +204,7 @@ function showPreparation(report) {
     item.append(wallet, detail);
     return item;
   }));
-  $('preparation').hidden = !report.rows.length;
+  $('preparation').hidden = !report.rows.length && !guide;
 }
 
 function showNetwork(network) {

@@ -10,7 +10,20 @@ const { priceLimit, validateQuantity } = require('./validation');
 const reasons = [
   [/código del contrato cambió/i, 'Cambió el código del contrato durante la operación'],
   [/Fuera de la lista/, 'Fuera de la lista'],
-  [/Cupo de la wallet/, 'Cupo insuficiente'],
+  [/Cupo de la (wallet|lista)/, 'Cupo insuficiente'],
+  [/Falta la prueba/, 'Falta la prueba o firma oficial de la wallet'],
+  [/Prueba Merkle con formato/, 'Formato de prueba Merkle inválido'],
+  [/Prueba rechazada/, 'El contrato rechazó la prueba de esta wallet'],
+  [/Mint no permitido ahora/, 'Mint no permitido ahora'],
+  [/No se pudo consultar el acceso/, 'No se pudo consultar el acceso de la wallet'],
+  [/SeaDrop: acceso configurado/, 'SeaDrop: revisá las vías de acceso privadas en el registro'],
+  [/SeaDrop: destinatario/, 'SeaDrop: comisión o destinatario sin verificar'],
+  [/SeaDrop: solo simulación/, 'SeaDrop: solo simulación pública por contrato'],
+  [/SeaDrop: distribuidor/, 'SeaDrop: distribuidor sin código'],
+  [/fases de claim/, 'Se requieren las condiciones de la fase de claim'],
+  [/Cambió la fase/, 'Cambió la fase o el suministro; repetí la simulación'],
+  [/claim: solo moneda nativa/, 'La fase exige otra moneda; no se autorizan tokens'],
+  [/credencial.*claim/i, 'Credencial incompatible con la fase de claim'],
   [/Suministro insuficiente/, 'Suministro insuficiente'],
   [/Venta cerrada/, 'Venta cerrada'],
   [/En pausa/, 'Venta en pausa'],
@@ -35,6 +48,22 @@ function scenario(report, netSale) {
   if (!report.nfts || netSale == null || netSale === '') return null;
   const net = priceLimit(netSale);
   return { saleWei: String(net), marginWei: String(net * BigInt(report.nfts) - BigInt(report.maxTotalWei)) };
+}
+
+function accessHint(result) {
+  if (result.pending?.length) return 'pending';
+  if (result.stopped || result.recovered) return null;
+  if (result.error?.startsWith('SeaDrop: acceso configurado')) return 'seadrop-private';
+  if (result.error) return 'unknown';
+  const skipped = result.skipped || [];
+  if (skipped.some(r => r.code === 'INVALID_PROOF' || /prueba Merkle|Prueba rechazada/i.test(r.reason))) return 'merkle';
+  if (skipped.some(r => r.code === 'MISSING_ACCESS')) return 'credential';
+  if (skipped.some(r => r.code === 'QUOTA')) return 'quota';
+  if (skipped.some(r => r.code === 'DENIED')) return 'denied';
+  if (result.sale?.startsWith('SeaDrop público')) return 'seadrop';
+  if (result.sale?.startsWith('Fase de claim')) return 'thirdweb';
+  if (result.errors?.length || skipped.some(r => r.code === 'UNVERIFIED')) return 'unknown';
+  return result.simulated?.length ? 'direct' : null;
 }
 
 function assess({ chainId, currency, contract, quantity, mode, budget, netSale }, result) {
@@ -66,6 +95,7 @@ function assess({ chainId, currency, contract, quantity, mode, budget, netSale }
   if (!nfts && !blockers.length) blockers.push('Ninguna wallet completó la simulación');
   const known = chainId === 10143 && result.profileVerified === true;
   const report = {
+    hint: accessHint(result),
     id: randomUUID(), at: new Date().toISOString(), chainId, currency, mode, quantity,
     contract: isHexString(contract, 20) ? getAddress(contract) : null,
     risk: blockers.length ? 'blocked' : !known || rows.some(r => r.status !== 'ok') ? 'review' : 'simulated',
