@@ -211,6 +211,7 @@ function showNetwork(network) {
   if (state.currentNetwork && (state.currentNetwork.chainId !== network.chainId ||
       state.currentNetwork.currency !== network.currency)) {
     if (!$('urlRow').hidden) $('toggleUrl').click();
+    $('individualAccess').checked = false;
     for (const field of ['manualContract', 'launchpadUrl', 'manualSalt', 'manualSignature', 'manualProof',
       'manualLimit', 'manualTimestamp', 'previewAddresses']) $(field).value = '';
     $('quantity').value = '1';
@@ -294,6 +295,7 @@ async function scanOpenings() {
       choice.addEventListener('click', () => {
         if (state.currentNetwork?.chainId !== scan.chainId) return;
         if (!$('urlRow').hidden) $('toggleUrl').click();
+        $('individualAccess').checked = false;
         $('manualContract').value = item.address;
         $('manualPrice').value = '0';
         $('budget').value = '';
@@ -664,6 +666,7 @@ async function scrapeUrl() {
         $('toggleUrl').click();
         for (const id of ['manualSalt','manualSignature','manualProof','manualLimit','manualTimestamp']) $(id).value = '';
         $('manualPrice').value = '0';
+        $('individualAccess').checked = false;
         $('manualContract').value = address;
         $('preview').checked = true;
         $('preview').dispatchEvent(new Event('change'));
@@ -716,6 +719,7 @@ async function startMint(checkOnly = false) {
     budget: $('preview').checked ? null : $('budget').value.trim(),
     sessionLimit: $('sessionLimit').value.trim() || $('budget').value.trim(),
     salt: $('manualSalt').value.trim() || null,
+    individualAccess: $('individualAccess').checked,
     signature: $('manualSignature').value.trim() || null,
     proof: $('manualProof').value.trim() || null,
     limit: $('manualLimit').value.trim() || null,
@@ -940,7 +944,8 @@ async function init(nets) {
   document.querySelectorAll('[data-close]').forEach(button => {
     button.addEventListener('click', () => button.closest('dialog').close());
   });
-  $('launchpadUrl').addEventListener('input', resetLink);
+  $('launchpadUrl').addEventListener('input', () => { $('individualAccess').checked = false; resetLink(); });
+  $('manualContract').addEventListener('input', () => { $('individualAccess').checked = false; });
   $('toggleUrl').addEventListener('click', () => {
     resetLink();
     const opening = $('urlRow').hidden;

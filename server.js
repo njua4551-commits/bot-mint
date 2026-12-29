@@ -29,7 +29,6 @@ const { selectRpc } = require('./src/net/select-rpc');
 const { makeHttpProvider, makeWsProvider, withTimeout } = require('./src/net/provider-factory');
 const { WalletManager } = require('./src/wallets/manager');
 const { ProxyRotator } = require('./src/proxies/rotator');
-const { MintScraper } = require('./src/mint/scraper');
 const { OpenSeaEnhancedAPI } = require('./src/apis/opensea-enhanced');
 const { BackendFetcher } = require('./src/apis/backend-fetcher');
 const { MintEngine, validateQuantity } = require('./src/mint/mint-engine');
@@ -70,7 +69,6 @@ const state = {
   wsProvider: null,        // WebSocketProvider or null
   wallets: new WalletManager(),
   proxies: new ProxyRotator(),
-  scraper: new MintScraper(),
   // FIX v3.1: OpenSea v2 /collections/{slug} es público — lo usamos SIEMPRE.
   // La API key se usa solo para endpoints premium (listings, etc.).
   opensea: new OpenSeaEnhancedAPI(process.env.OPENSEA_API_KEY || null),
@@ -243,59 +241,31 @@ app.post('/api/proxies/clear', (req, res) => {
 });
 
 // ---- Scrape / Params
-// Nunca cambiar de red por un dato recibido de una página externa.
-async function ensureNetworkForChain(chainName) {
-  if (!chainName) return;
-  const target = String(chainName).toLowerCase();
-  const alias = { mainnet: 'ethereum', matic: 'polygon' };
-  const key = alias[target] || target;
-  if (state.networkKey === key) return;
-  throw new Error(`La colección indica ${key}; la red conectada es ${state.networkKey}`);
-}
-
 const { discover: discoverLink } = require('./src/mint/links');
 let linking = false;
-app.post('/api/links', async (req, res) => {
+async function analyzeLink(req, res, legacy=false) {
   const engine = state.engine;
+  const chainId = legacy ? req.body?.chainId ?? state.network?.chainId : req.body?.chainId;
   if (linking || state.running || state.connecting || !engine || state.networkKey === 'custom' ||
-      req.body?.chainId !== state.network?.chainId || state.network.chainId === 10143) {
+      chainId !== state.network?.chainId || state.network.chainId === 10143) {
     return res.status(409).json({ ok:false, error:'Conectá una red predefinida de producción y esperá a que termine la operación.' });
   }
   linking = true;
   try {
-    const result = await discoverLink(req.body.url, engine);
-    if (engine !== state.engine || result.chainId !== req.body.chainId) throw Error();
+    const result = await discoverLink(req.body.url, engine, undefined, state.opensea);
+    if (engine !== state.engine || result.chainId !== chainId) throw Error();
+    if (legacy) {
+      if (result.contracts.length !== 1) return res.status(400).json({ok:false,error:'Elegí una colección en /api/links.'});
+      return res.json({ok:true,platform:result.platform,params:{contract:result.contracts[0],chain:state.networkKey}});
+    }
     res.json({ok:true,...result});
   } catch (error) {
     const safe = error.name === 'LinkError' ? error.message : 'No se pudo comprobar la red o el contrato.';
     res.status(400).json({ok:false,error:safe});
   } finally { linking = false; }
-});
-
-app.post('/api/scrape', async (req, res) => {
-  try {
-    const { url } = req.body || {};
-    if (!url) return res.status(400).json({ ok: false, error: 'falta url' });
-    const platform = state.scraper.detectPlatform(url);
-    let params = null;
-
-    if (platform === 'opensea' && state.opensea) {
-      try {
-        const taker = state.wallets.count() > 0 ? state.wallets.publicList()[0].address : '0x0000000000000000000000000000000000000000';
-        params = await state.opensea.fetchMintParams(taker, url);
-      } catch (e) {
-        emit(`OpenSea API falló: ${e.message} → cae a scraper`, 'warn');
-      }
-    }
-    if (!params || !params.contract) {
-      params = await state.scraper.scrape(url, { proxy: state.proxies.forWallet(0) });
-    }
-    await ensureNetworkForChain(params?.chain);
-    res.json({ ok: !!params, platform, params });
-  } catch (e) {
-    res.status(500).json({ ok: false, error: e.message });
-  }
-});
+}
+app.post('/api/links', (req,res)=>analyzeLink(req,res));
+app.post('/api/scrape', (req,res)=>analyzeLink(req,res,true));
 
 // ---- Discovery and simulation history (no signer or transaction methods)
 let scanning = false;
@@ -350,6 +320,7 @@ app.post('/api/mint', async (req, res) => {
   const { url, mode = 'monitor', quantity = 1, manual = {}, chainId, preview = true, addresses } = req.body || {};
   let wallets;
   let reserveCost;
+  let accessEndpoint;
   const automatic = mode === 'auto';
   const executionMode = automatic ? 'monitor' : mode;
   try {
@@ -379,6 +350,20 @@ app.post('/api/mint', async (req, res) => {
     if (state.networkKey === 'custom' && url) throw new Error('En una red personalizada usá la dirección del contrato, sin URL');
     if (!preview && !ethers.isAddress(manual.contract)) throw new Error('Verificá la dirección del contrato antes del envío');
     if (!url && !ethers.isAddress(manual.contract)) throw new Error('Falta una dirección de contrato válida');
+    const configured = state.backendFetcher?.cfg?.custom_endpoint;
+    const individual = manual.individualAccess ?? (!!url && !!configured && !manual.signature && !manual.proof?.length);
+    if (typeof individual !== 'boolean') throw new Error('Acceso individual inválido');
+    if (individual) {
+      if (mode === 'mirror' || chainId === 10143 || manual.signature || manual.proof?.length) {
+        throw new Error('No mezcles permisos individuales con credenciales manuales, espejo o la prueba Monad');
+      }
+      if (!configured || !URL.canParse(configured)) throw new Error('Configurá primero la API HTTPS de permisos individuales');
+      const target = new URL(configured);
+      if (target.protocol !== 'https:' || target.username || target.password || target.hash) {
+        throw new Error('La API de permisos requiere HTTPS sin credenciales en la URL');
+      }
+      accessEndpoint = {url:target.href,method:'POST',type:/\/graphql\b/i.test(target.pathname)?'graphql':'rest'};
+    }
   } catch (e) {
     return res.status(400).json({ ok: false, error: e.message });
   }
@@ -394,46 +379,32 @@ app.post('/api/mint', async (req, res) => {
 
   (async () => {
     try {
-      // 1) Obtener params: OpenSea API v2 (público) + scraper + overrides manuales
-      let scraped = null;
+      // Una URL solo identifica la colección; nunca aporta credenciales de fase.
+      let contract = manual.contract;
       if (url) {
-        try {
-          const platform = state.scraper.detectPlatform(url);
-          if (platform === 'opensea' && state.opensea) {
-            const taker = state.wallets.count() > 0 ? state.wallets.publicList()[0].address : '0x0000000000000000000000000000000000000000';
-            scraped = await state.opensea.fetchMintParams(taker, url);
-          }
-          if (!scraped || !scraped.contract) {
-            const s = await state.scraper.scrape(url, { proxy: state.proxies.forWallet(0) });
-            if (s && s.contract) scraped = { ...(scraped || {}), ...s };
-          }
-        } catch (e) {
-          throw new Error(`Scraping falló: ${e.message}`);
-        }
-        if (!ethers.isAddress(scraped?.contract)) throw new Error('No se pudo verificar el contrato de la URL');
-        if (manual.contract && ethers.getAddress(manual.contract) !== ethers.getAddress(scraped.contract)) {
+        const result = await discoverLink(url, state.engine, undefined, state.opensea);
+        if (result.chainId !== chainId || result.contracts.length !== 1) throw new Error('Verificá red y contrato en /api/links.');
+        contract = result.contracts[0];
+        if (manual.contract && ethers.getAddress(manual.contract) !== ethers.getAddress(contract)) {
           throw new Error('El contrato no coincide con la URL');
         }
-        await ensureNetworkForChain(scraped.chain);
       }
 
       const params = {
-        contract: manual.contract || scraped?.contract || null,
+        contract,
         price: manual.price ?? '0',
         budget: manual.budget,
         reserveCost,
         preview,
         testOnly: chainId === 10143 && !url,
-        salt: manual.salt || scraped?.salt || null,
-        signature: manual.signature || scraped?.signature || null,
+        salt: manual.salt || null,
+        signature: manual.signature || null,
         proof: (manual.proof && manual.proof.length)
           ? (Array.isArray(manual.proof) ? manual.proof : String(manual.proof).split(',').map(s => s.trim()).filter(Boolean))
-          : (scraped?.proof || []),
-        limit: manual.limit ? parseInt(manual.limit, 10) : (scraped?.limit || 0),
-        timestamp: manual.timestamp ? parseInt(manual.timestamp, 10) : (scraped?.timestamp || 0),
-        // v3.2: URL de la página del mint para que BackendFetcher haga
-        // ingeniería inversa del backend interno (si el usuario la pasó).
-        mintPageUrl: url || null
+          : [],
+        limit: manual.limit ? parseInt(manual.limit, 10) : 0,
+        timestamp: manual.timestamp ? parseInt(manual.timestamp, 10) : 0,
+        accessEndpoint, mintPageUrl: null
       };
 
       if (!params.contract) {

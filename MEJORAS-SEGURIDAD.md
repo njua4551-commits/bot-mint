@@ -37,7 +37,9 @@ Antes de operar fondos se requiere revisión especializada y prueba de la colecc
 
 Conectá la red prevista, pulsá **Usar URL**, pegá el enlace público y elegí **Analizar**.
 El panel reconoce dominios de OpenSea, thirdweb, Manifold, Zora y Magic Eden. Busca primero
-red y dirección en la ruta. Para páginas sin dirección, el servidor consulta directamente
+red y dirección en la ruta. En OpenSea `/collection/slug` consulta primero la API oficial
+con la configuración existente y presenta los contratos de la red elegida. Si la API falla
+o se trata de otra página sin dirección, el servidor consulta directamente
 el HTML o JSON público por HTTPS (sin cookies, wallet, proxy, parámetros, fragmentos ni
 redirecciones). El sitio puede ver la IP de salida. No uses enlaces de invitación privados.
 
@@ -49,7 +51,14 @@ sesión, parámetros o una API privada pueden no dar resultados. No se intenta e
 Compará la dirección completa con la fuente oficial y seleccioná la correcta incluso si solo hay
 una. Se quita la URL y se reinician credenciales de fase y precio máximo. Se activa simulación;
 no se inicia una compra. ERC-721 no certifica autenticidad ni permisos. Este flujo es del panel
-en redes de producción predefinidas; CLI y API heredada de scraping conservan su comportamiento.
+en redes de producción predefinidas. `/api/scrape` y `/api/mint` con URL requieren una única
+coincidencia verificada; ya no extraen firmas, pruebas ni parámetros de fase de páginas externas.
+Para permisos individuales, configurá `backend.custom_endpoint` de confianza (HTTPS) y marcá
+«Consultar permisos por wallet». Esto comparte las direcciones públicas con esa API incluso en simulación.
+Se pide un permiso fresco por dirección; un error o permiso ausente excluye esa wallet. Sin
+redirecciones. No se combina con firmas o pruebas manuales, espejo ni la prueba Monad.
+Clientes anteriores con URL y API configurada pueden desactivarlo con `manual.individualAccess: false`.
+La detección automática de fuentes internas desde páginas externas queda desactivada en el mint web.
 
 ### Simulación de SeaDrop v1 por contrato
 

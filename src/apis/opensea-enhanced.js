@@ -40,7 +40,7 @@ class OpenSeaEnhancedAPI {
    */
   async getCollectionInfo(slug) {
     const url = `${this.v2}/collections/${slug}`;
-    const { data } = await axios.get(url, { headers: this.headers, timeout: 12000 });
+    const { data } = await axios.get(url, { headers: this.headers, timeout: 12000, maxRedirects: 0, maxContentLength: 2000000 });
     if (!data) throw new Error('Sin respuesta de OpenSea v2');
     const contracts = Array.isArray(data.contracts) ? data.contracts : [];
     const primary = contracts[0];
@@ -49,6 +49,7 @@ class OpenSeaEnhancedAPI {
     return {
       name: data.name || slug,
       slug: data.collection || slug,
+      contracts,
       contract: primary.address,
       chain: (primary.chain || 'ethereum').toLowerCase(),
       totalSupply: data.total_supply || null,

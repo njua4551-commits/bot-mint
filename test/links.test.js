@@ -3,6 +3,18 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { discover, publicIP } = require('../src/mint/links');
 const a = '0x'+'1'.repeat(40), b = '0x'+'2'.repeat(40);
+test('OpenSea usa el slug público y conserva todas las candidatas de la red elegida',async()=>{
+  const api={getCollectionInfo:async slug=>{
+    assert.equal(slug,'demo');
+    return {contracts:[{address:a,chain:'base'},{address:b,chain:'base'},{address:a,chain:'ethereum'}]};
+  }};
+  const r=await discover('https://opensea.io/collection/demo?secret=ignored',
+    {...engine,verifyCollection:async()=>{}},()=>assert.fail(),api);
+  assert.deepEqual(r.contracts,[a,b]);
+  assert.equal(r.networkExplicit,true);
+  await assert.rejects(discover('https://opensea.io/collection/demo',engine,()=>assert.fail(),
+    {getCollectionInfo:async()=>({contracts:[{address:a,chain:'unknown'}]})}),/red/);
+});
 const engine = { verifyProviderNetwork:async()=>8453, provider:{ getCode:async()=> '0x1234' },
   async verifyCollection(c) { if(c.target===b) throw Error('ERC20'); } };
 test('URL de colección: red, plataforma y contrato sin pedir la página', async()=>{

@@ -211,6 +211,10 @@ class MintEngine {
   }
 
   async checkEligibility(contract, address, params, quantity) {
+    if (params.accessFailed || params.missingAccess) {
+      const error = params.accessFailed ? 'No se pudo consultar el acceso de esta wallet' : 'Falta el permiso individual';
+      throw Object.assign(new Error(error), { accessCode: params.accessFailed ? 'UNVERIFIED' : 'MISSING_ACCESS' });
+    }
     if (params[drop.phaseKey]?.seaDrop) return seaDrop.verify(contract, address, quantity, params[drop.phaseKey]);
     if (params[drop.phaseKey]) return drop.verify(contract, address, params, quantity);
     const wl = await this.checkWalletWhitelist(address, contract, { ...params, quantity });
@@ -237,6 +241,17 @@ class MintEngine {
       }
     }
     return results;
+  }
+
+  async loadWalletAccess(wallets, params, endpoint) {
+    if (!endpoint || !this.backendFetcher) throw new Error('Falta la fuente de permisos individuales');
+    params.perWalletData = {};
+    const access = await this.readBatch(wallets, (w, walletIndex) =>
+      this.backendFetcher.fetchForWallet(w.address, endpoint, { walletIndex, fresh: true }), true);
+    access.forEach((result, i) => {
+      params.perWalletData[wallets[i].address.toLowerCase()] =
+        result.status === 'fulfilled' ? result.value : { accessFailed: true };
+    });
   }
 
   async filterWhitelistedWallets(wallets, contract, params, quantity = 1) {
@@ -478,7 +493,7 @@ class MintEngine {
       let status = phase ? { available: true, reason: phase.seaDrop ? 'SeaDrop público · solo simulación' : `Fase de claim ${phase.id} · solo simulación`,
         remaining: String(phase.remaining) } : await this.checkMintAvailability(contract, quantity, params.testOnly);
       broadcast('availability', status);
-      if (status.wait && !params.mintPageUrl && !params.perWalletData && !params.proof?.length && !params.signature &&
+      if (status.wait && !params.accessEndpoint && !params.mintPageUrl && !params.perWalletData && !params.proof?.length && !params.signature &&
           (mode === 'watch' || (mode === 'monitor' && !params.preview))) {
         // Only encode static arguments. Price, eligibility, nonce and fees remain live.
         params[preparedCalls] = new Map(wallets.map(({ address }) => [
@@ -506,17 +521,11 @@ class MintEngine {
       }
       if (!status.available) throw new Error(status.reason);
 
-      if (this.backendFetcher && params.mintPageUrl && !params.testOnly) {
+      if (params.accessEndpoint && !params.testOnly) {
+        await this.loadWalletAccess(wallets, params, params.accessEndpoint);
+      } else if (this.backendFetcher && params.mintPageUrl && !params.testOnly) {
         const endpoint = await this.backendFetcher.detectEndpoint(params.mintPageUrl);
-        if (endpoint) {
-          params.perWalletData = {};
-          const access = await this.readBatch(wallets, (w, walletIndex) =>
-            this.backendFetcher.fetchForWallet(w.address, endpoint, { walletIndex, fresh: true }), true);
-          access.forEach((result, i) => {
-            params.perWalletData[wallets[i].address.toLowerCase()] =
-              result.status === 'fulfilled' ? result.value : { accessFailed: true };
-          });
-        }
+        if (endpoint) await this.loadWalletAccess(wallets, params, endpoint);
       }
       const started = performance.now();
       const { usable, skipped } = await this.filterWhitelistedWallets(wallets, contract, params, quantity);

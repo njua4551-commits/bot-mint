@@ -169,6 +169,8 @@ class BackendFetcher {
         method,
         headers,
         timeout: this.cfg.timeout_ms,
+        maxRedirects: 0,
+        maxContentLength: 2000000,
         validateStatus: () => true,
         ...(data !== null ? { data } : {}),
         ...(agent ? { httpAgent: agent, httpsAgent: agent, proxy: false } : {})

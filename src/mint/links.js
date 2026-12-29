@@ -46,7 +46,7 @@ async function page(url) {
   });
 }
 
-async function discover(raw, engine, load=page) {
+async function discover(raw, engine, load=page, openSea=null) {
   const invalid='Usá un enlace HTTPS público sin credenciales ni puertos especiales.';
   if (typeof raw!=='string'||raw.length>2048||!URL.canParse(raw)) throw linkError(invalid);
   const url=new URL(raw);
@@ -63,9 +63,22 @@ async function discover(raw, engine, load=page) {
   }
   url.hash=''; url.search='';
   const path=decodeURIComponent(url.pathname);
+  const slug=platform==='OpenSea' && /^\/collection\/([a-z0-9_-]{1,150})\/?$/i.exec(path)?.[1];
+  if(slug && openSea){
+    let info;
+    try { info=await openSea.getCollectionInfo(slug); }
+    catch { /* Public HTML may be available when the API is unavailable. */ }
+    if(info){
+      for(const item of info.contracts){
+        const id=aliases.get(String(item.chain).toLowerCase());
+        if(id===chainId) add(item.address,id);
+      }
+      if(!addresses.size) throw linkError('OpenSea: no hay contrato válido para la red conectada.');
+    }
+  }
   for(const m of path.matchAll(/\/([\w-]+)[/:](0x[\da-f]{40})(?![\da-f])/gi)){
     const id=aliases.get(m[1].toLowerCase()) || explorers[host];
-    if(id) add(m[2],id);
+    if(id && !slug) add(m[2],id);
   }
   if(!addresses.size){
     let body;
