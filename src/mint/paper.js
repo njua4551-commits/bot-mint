@@ -85,6 +85,7 @@ function assess({ chainId, currency, contract, quantity, mode, budget, netSale }
   for (const r of result.errors || []) add(r.address, 'error', reason(r.error));
   for (const r of result.pending || []) add(r.address, 'pending', 'Intento anterior pendiente');
   const nfts = (result.simulated?.length || 0) * quantity;
+  const perNft = total => nfts ? String((total + BigInt(nfts - 1)) / BigInt(nfts)) : null;
   const limit = budget == null || budget === '' ? null : priceLimit(budget);
   const overBudget = limit !== null && value + gas > limit;
   const blockers = [];
@@ -108,7 +109,9 @@ function assess({ chainId, currency, contract, quantity, mode, budget, netSale }
     ],
     rows, nfts, valueWei: String(value), estimatedGasWei: String(estimated),
     maxGasWei: String(gas), maxTotalWei: String(value + gas), budgetWei: limit?.toString() ?? null,
-    breakEvenWei: nfts ? String((value + gas + BigInt(nfts - 1)) / BigInt(nfts)) : null
+    estimatedTotalWei: String(value + estimated),
+    estimatedPerNftWei: perNft(value + estimated),
+    breakEvenWei: perNft(value + gas)
   };
   report.scenario = scenario(report, netSale);
   return report;

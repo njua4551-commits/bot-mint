@@ -329,10 +329,14 @@ function renderReport(report) {
     return li;
   }));
   const totals = [['NFT simulados', report.nfts]];
+  if (report.nfts && report.estimatedPerNftWei != null && report.estimatedTotalWei != null) {
+    totals.push(['Costo estimado por NFT', money(report.estimatedPerNftWei)],
+      ['Lote con gas estimado', money(report.estimatedTotalWei)]);
+  }
   if (report.nfts) totals.push(['Precio del lote', money(report.valueWei)],
     ['Gas estimado a tarifa máxima', money(report.estimatedGasWei)],
     ['Gas máximo', money(report.maxGasWei)],
-    ['Equilibrio neto por NFT', money(report.breakEvenWei)],
+    ['Equilibrio por NFT con gas máximo', money(report.breakEvenWei)],
     ['Máximo con gas de ejecución', money(report.maxTotalWei)]);
   $('totals').replaceChildren(...totals.map(([name, value]) => {
     const row = document.createElement('div');

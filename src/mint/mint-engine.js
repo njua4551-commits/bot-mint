@@ -474,7 +474,7 @@ class MintEngine {
       // Reconcile even if the sale has closed or the previous mint exhausted the wallet's quota.
       // Never mix a recovery run with new signatures from other wallets.
       if (prior.length) {
-        const recovered = await this.readBatch(prior, record => this.pending.reconcile(this.provider, record));
+        const recovered = await this.readBatch(prior, record => this.pending.reconcile(this.provider, record, this.cancel.signal));
         for (const r of recovered) {
           emit(`${short(r.address)}: ${r.reason || r.error || 'NFT anterior confirmado'} ${r.txHash}`, r.success ? 'ok' : 'warn');
         }

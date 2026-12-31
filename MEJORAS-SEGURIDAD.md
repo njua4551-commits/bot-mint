@@ -218,6 +218,8 @@ wallets al arrancar. Para probar solo direcciones públicas usá el panel.
 
 ## Controles y límites
 
+Al revisar una operación pendiente, si el proveedor reconoce el hash pero falta el recibo, el motor vuelve a consultar el recibo una sola vez tras 500 ms. Si sigue sin confirmación o se interrumpe la espera, conserva el registro y bloquea el reenvío. La conciliación únicamente consulta la red.
+
 - **Comprobar preparación** en modo envío usa `preview: true` con las wallets
   cargadas y el presupuesto del lote. Muestra las simulaciones y las exclusiones
   por wallet; no firma ni reserva saldo. Con venta cerrada, tener permiso y

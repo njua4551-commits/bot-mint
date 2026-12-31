@@ -171,6 +171,10 @@ test('informe persistente: gas, margen neto y equilibrio exactos; omite firmas, 
   assert.equal(report.risk, 'review');
   assert.equal(report.rows[1].detail, 'Fuera de la lista');
   assert.equal(report.estimatedGasWei, '36000000000000000');
+  assert.equal(report.estimatedTotalWei, '56000000000000002');
+  assert.equal(report.estimatedPerNftWei, '28000000000000001');
+  const uneven=assess(input,{...result,simulated:[{...result.simulated[0],estimatedGasWei:'1'}]});
+  assert.equal(uneven.estimatedPerNftWei,'10000000000000002');
   assert.equal(report.maxGasWei, '70000000000000000');
   assert.equal(report.maxTotalWei, '90000000000000002');
   assert.equal(report.breakEvenWei, '45000000000000001');
@@ -188,6 +192,7 @@ test('informe persistente: gas, margen neto y equilibrio exactos; omite firmas, 
   const bad = assess(input, { error: 'El código no coincide con WhitelistTestNFT' });
   assert.equal(bad.risk, 'blocked');
   assert.equal(scenario(bad, '1'), null);
+  assert.equal(bad.estimatedPerNftWei,null);
   assert.ok(bad.checks.includes('Código de contrato no reconocido'));
   fs.writeFileSync(history.file, '{');
   assert.throws(() => history.save(report), /ilegible/);
@@ -416,8 +421,35 @@ test('un hash tardío se concilia aun con venta cerrada y cupo agotado; el nonce
   assert.match(blocked.pending[0].reason, /consumido/);
   f.provider.getTransactionReceipt = async hash => ({ ...await getReceipt(hash), hash: keccak256('0xff') });
   assert.equal((await f.engine().runWithMonitoring(f.request)).pending.length, 1);
-  f.provider.getTransactionReceipt = getReceipt;
+  let reads=0;
+  f.provider.getTransaction=async hash=>({hash});
+  f.provider.getTransactionReceipt=async()=>{reads++;return null};
+  const missing=await f.engine().runWithMonitoring(f.request);
+  assert.equal(reads,2);
+  assert.equal(missing.pending[0].txHash,first.pending[0].txHash);
+  const interrupted=f.engine();
+  f.provider.getTransaction=async hash=>{
+    setTimeout(()=>interrupted.stop(),20);
+    return {hash};
+  };
+  const stopped=await interrupted.runWithMonitoring(f.request);
+  assert.equal(reads,3);
+  assert.equal(stopped.pending[0].txHash,first.pending[0].txHash);
+  reads=0;
+  f.provider.getTransaction=async hash=>({hash});
+  const slow=f.engine();
+  f.provider.getTransactionReceipt=async()=>{
+    if(++reads===1)return null;
+    slow.stop();
+    return new Promise(()=>{});
+  };
+  const cancelled=await slow.runWithMonitoring(f.request);
+  assert.equal(reads,2);
+  assert.equal(cancelled.pending[0].txHash,first.pending[0].txHash);
+  reads=0;
+  f.provider.getTransactionReceipt=async hash=>++reads===2?getReceipt(hash):null;
   const recovered = await f.engine().runWithMonitoring({ ...f.request, quantity: 2 });
+  assert.equal(reads,2);
   assert.equal(recovered.recovered, true);
   assert.equal(recovered.results[0].txHash, first.pending[0].txHash);
   assert.equal(recovered.results[0].quantity, 1);

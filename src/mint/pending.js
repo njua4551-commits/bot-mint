@@ -25,13 +25,32 @@ async function checkReceipt(provider, receipt, scope) {
   } catch { return 'Propiedad sin verificar; reenvío bloqueado'; }
 }
 
-async function resolveKnownTransaction(provider, hash) {
+// Race only read-only RPCs: a late response must never release a reservation.
+async function boundedRead(read, signal) {
+  if (signal?.aborted) return;
+  let timer, stop;
+  const interrupted = new Promise(resolve => {
+    stop = () => resolve(undefined);
+    timer = setTimeout(stop, 8000);
+    signal?.addEventListener('abort', stop, { once: true });
+  });
+  try { return await Promise.race([interrupted, read()]); }
+  finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', stop);
+  }
+}
+
+async function readReceipt(provider, hash) {
   try {
     const receipt = await provider.getTransactionReceipt(hash);
-    if (receipt?.hash === hash && [0, 1].includes(receipt.status)) {
-      return { state: receipt.status ? 'confirmed' : 'reverted', receipt };
-    }
+    if (receipt?.hash === hash && [0, 1].includes(receipt.status)) return receipt;
   } catch {}
+}
+
+async function resolveKnownTransaction(provider, hash) {
+  const receipt = await readReceipt(provider, hash);
+  if (receipt) return { state: receipt.status ? 'confirmed' : 'reverted', receipt };
   try {
     const transaction = await provider.getTransaction(hash);
     if (transaction?.hash === hash) return { state: 'pending', transaction };
@@ -102,12 +121,25 @@ class Pending {
     }
   }
 
-  async reconcile(provider, record) {
+  async reconcile(provider, record, signal) {
     const { hash, address, nonce } = record;
     const base = { address, txHash: hash, nonce, quantity: record.quantity };
-    const { receipt, state } = await resolveKnownTransaction(provider, hash);
+    const found = await boundedRead(() => resolveKnownTransaction(provider, hash), signal);
+    const stopped = { ...base, pending: true, reason: 'Revisión interrumpida; reenvío bloqueado' };
+    if (!found || signal?.aborted) return stopped;
+    const { receipt: initial, state } = found;
+    let receipt = initial;
+    if (state === 'pending' && !signal?.aborted) {
+      // Let the provider's short cache expire. Never rebroadcast during recovery.
+      const { setTimeout: delay } = require('node:timers/promises');
+      try { await delay(500, undefined, { signal }); }
+      catch (err) { if (!signal?.aborted) throw err; }
+      receipt = await boundedRead(() => readReceipt(provider, hash), signal);
+    }
+    if (signal?.aborted) return stopped;
     if (receipt) {
-      const reason = await checkReceipt(provider, receipt, record);
+      const reason = await boundedRead(() => checkReceipt(provider, receipt, record), signal);
+      if (signal?.aborted || reason === undefined) return stopped;
       if (reason) return { ...base, pending: true, reason };
       this.release(record, hash);
       return receipt.status === 1
@@ -116,9 +148,10 @@ class Pending {
     }
     let reason = state === 'pending' ? 'Hash localizado sin recibo' : 'Sin recibo';
     try {
-      const latest = await provider.getTransactionCount(address, 'latest');
+      const latest = await boundedRead(() => provider.getTransactionCount(address, 'latest'), signal);
+      if (latest === undefined) return stopped;
       if (latest > nonce) reason = 'Nonce ya consumido; posible reemplazo';
-      else if (await provider.getTransactionCount(address, 'pending') > nonce) reason = 'Nonce pendiente';
+      else if (await boundedRead(() => provider.getTransactionCount(address, 'pending'), signal) > nonce) reason = 'Nonce pendiente';
     } catch {}
     return { ...base, pending: true, reason: `${reason}; reenvío bloqueado` };
   }
