@@ -169,6 +169,9 @@ details[open] { padding-bottom: 18px; }
 #preview:disabled { cursor: not-allowed; }
 #mintFeedback:not(:empty), .dialog-note:not(:empty) { margin-top: 15px; font-size: .875rem; overflow-wrap: anywhere; }
 #mintFeedback { color: var(--accent); }
+.mint-notices select { max-width:100%; margin: 8px 0; }
+.mint-notices p { white-space:pre-line; overflow-wrap:anywhere; line-height:1.6; font-size:.875rem; }
+.mint-notices summary { cursor:pointer; }
 #mintFeedback.error, .dialog-note, .sending .preview-option .icon, .sending small, .wallet-balance.low { color: var(--warning); }
 .actions { margin-top: 21px; }
 #sessionLimit:read-only { color: var(--muted); }

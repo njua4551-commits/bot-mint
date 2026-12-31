@@ -14,6 +14,17 @@ const { getNetwork } = require('../src/net/networks');
 const { discover } = require('../src/mint/discovery');
 const { PaperHistory, assess, scenario } = require('../src/mint/paper');
 
+test('reventa: ventas mínimas enteras, sin liquidez, costo cero y un wei de déficit',()=>{
+  const sale=(net,cost='10')=>scenario({nfts:3,maxTotalWei:cost},net);
+  assert.equal(sale('0.000000000000000005').minSold,2);
+  assert.equal(sale('0.000000000000000004').minSold,3);
+  assert.equal(sale('0.000000000000000003').minSold,null);
+  assert.equal(sale('0').minSold,null);
+  assert.equal(sale('0','0').minSold,0);
+  assert.equal(sale('1').minSold,1);
+  assert.equal(sale('1','3000000000000000001').minSold,null);
+});
+
 const { artifact, profile } = compile();
 const abi = new Interface(artifact.abi);
 const [owner, alice, bob, other] = [1, 2, 3, 4].map(i => getAddress('0x' + String(i).repeat(40)));

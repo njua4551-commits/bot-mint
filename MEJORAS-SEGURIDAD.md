@@ -218,6 +218,14 @@ wallets al arrancar. Para probar solo direcciones públicas usá el panel.
 
 ## Controles y límites
 
+**Avisos de la sesión.** Con el panel abierto, los diez eventos recientes se conservan en memoria hasta recargar. «Probar aviso» solicita permiso al navegador. Con la pestaña oculta, «Solo importantes» incluye último lote por suministro, interrupciones, resultados reales, pendientes y simulaciones con incidencias; «Todos» incluye aperturas normales y simulaciones correctas. El sonido de confirmación es independiente. El radar de Monad Testnet requiere el diálogo abierto, deja de consultar cuando encuentra resultados y recuerda hasta 100 eventos para evitar avisos repetidos. El suministro no garantiza cupo individual. La suspensión de pestañas puede demorar los avisos.
+
+Referencias de automatización: [OneMint](https://github.com/Raashiyeeee/OneMint-Public) y [NFT Mint Radar](https://github.com/naurner/nft-mint-radar). Los avisos son locales, sin token ni envío a Telegram.
+
+**Reventa parcial.** Al introducir la reventa neta hipotética por NFT, el informe divide el costo máximo del lote simulado entre ese ingreso neto y redondea hacia arriba a unidades enteras. Si faltan ingresos aun vendiendo todo, avisa. Los NFT sin vender no generan ingresos. Descontá comisiones, regalías aplicables y gastos de venta antes de ingresar el importe. El cálculo supone ventas independientes al mismo precio; no comprueba compradores ni liquidez y no ejecuta ventas.
+
+Referencias: [Seaport, condiciones de ejecución parcial](https://github.com/ProjectOpenSea/seaport/blob/main/docs/SeaportDocumentation.md) y [ERC-2981, regalías](https://eips.ethereum.org/EIPS/eip-2981).
+
 Al revisar una operación pendiente, si el proveedor reconoce el hash pero falta el recibo, el motor vuelve a consultar el recibo una sola vez tras 500 ms. Si sigue sin confirmación o se interrumpe la espera, conserva el registro y bloquea el reenvío. La conciliación únicamente consulta la red.
 
 - **Comprobar preparación** en modo envío usa `preview: true` con las wallets

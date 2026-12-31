@@ -47,7 +47,11 @@ function reason(error) {
 function scenario(report, netSale) {
   if (!report.nfts || netSale == null || netSale === '') return null;
   const net = priceLimit(netSale);
-  return { saleWei: String(net), marginWei: String(net * BigInt(report.nfts) - BigInt(report.maxTotalWei)) };
+  const cost = BigInt(report.maxTotalWei);
+  const margin = net * BigInt(report.nfts) - cost;
+  // Only count completed sales. Unsold NFTs contribute no cash.
+  const minSold = cost === 0n ? 0 : margin < 0n ? null : Number((cost + net - 1n) / net);
+  return { saleWei: String(net), marginWei: String(margin), minSold };
 }
 
 function accessHint(result) {

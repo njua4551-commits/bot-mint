@@ -129,6 +129,14 @@
         <input type="checkbox" role="switch" id="preview" checked aria-label="Solo simular">
       </label>
       <div id="mintFeedback" role="status" tabindex="-1"></div>
+      <details class="mint-notices">
+        <summary>Avisos de la sesión <span id="mintCount">0</span></summary>
+        <label for="mintLevel">Avisos de escritorio</label>
+        <select id="mintLevel"><option value="critical">Solo importantes</option><option value="all">Todos</option><option value="off">Desactivados</option></select>
+        <button id="mintTest" type="button" class="link">Probar aviso</button>
+        <p id="mintTestStatus" role="status"></p>
+        <p id="mintAlerts" aria-live="polite">Todavía no hay eventos.</p>
+      </details>
       <section id="preparation" hidden aria-label="Preparación del lote">
         <div id="accessGuide" hidden role="status">
           <svg class="icon" aria-hidden="true"><use href="#shield"/></svg>

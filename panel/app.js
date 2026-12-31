@@ -264,6 +264,44 @@ function renderModes() {
 
 const amount = (wei, unit) => `${ethers.formatEther(wei).replace(/\.0$/, '')} ${unit}`;
 
+const mintNotices = [];
+const seenOpenings = new Set();
+function mintNotice(text, important = false) {
+  try {
+    mintNotices.unshift(`${new Date().toLocaleTimeString()} · ${text}`);
+    mintNotices.length = Math.min(10, mintNotices.length);
+    $('mintCount').textContent = mintNotices.length;
+    $('mintAlerts').textContent = mintNotices.join('\n');
+    const level = $('mintLevel').value;
+    if (document.hidden && (level === 'all' || (level === 'critical' && important))
+        && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      new Notification('Mint · Actividad', { body: text });
+    }
+  } catch { /* Desktop notifications are optional. */ }
+}
+function noticeOpenings(scan, quantity) {
+  let fresh = 0, last = 0;
+  for (const item of scan.matches) {
+    const limited = Number(item.remaining) < 2 * quantity;
+    const key = `${scan.chainId}:${item.address}:${item.block}:${limited}`;
+    if (seenOpenings.has(key)) continue;
+    seenOpenings.add(key);
+    if (seenOpenings.size > 100) seenOpenings.delete(seenOpenings.values().next().value);
+    fresh++;
+    if (limited) last++;
+  }
+  if (fresh) mintNotice(`Aperturas detectadas: ${fresh}.` + (last ? ` Con un último lote disponible: ${last}.` : ''), last > 0);
+}
+function noticeResult(r) {
+  if (r.pending?.length) return mintNotice(`Envíos pendientes: ${r.pending.length}. Revisá antes de repetir.`, true);
+  if (r.error) return mintNotice('Proceso interrumpido. Revisá el informe.', true);
+  if (r.recovered) return mintNotice('Intento anterior revisado. Sin nuevos envíos.', true);
+  if (r.stopped) return mintNotice('Proceso detenido.', true);
+  const count = (r.preview ? r.simulated : r.results)?.length || 0;
+  const issues = (r.errors?.length || 0) + (r.skipped?.length || 0);
+  mintNotice((r.preview ? `Simulación: ${count} correctas.` : `Confirmaciones: ${count}.`) +
+    (issues ? ` Errores u omisiones: ${issues}.` : ''), !r.preview || !count || issues > 0);
+}
 let scanTimer;
 async function scanOpenings() {
   clearTimeout(scanTimer);
@@ -281,6 +319,7 @@ async function scanOpenings() {
     const scan = await api.post('/api/discovery', { chainId: state.currentNetwork?.chainId, quantity });
     if (!scan.ok) throw new Error(scan.error);
     if (!$('radar').open || state.currentNetwork?.chainId !== scan.chainId) return;
+    noticeOpenings(scan, quantity);
     $('scanStatus').textContent = `Bloques ${scan.fromBlock}–${scan.toBlock}: ${scan.matches.length} aperturas verificadas.` +
       (scan.unverified ? ` Sin verificar: ${scan.unverified}.` : '') +
       (scan.truncated ? ' Se revisaron los 10 eventos más recientes.' : '');
@@ -312,6 +351,7 @@ async function scanOpenings() {
     }
   } catch (err) {
     $('scanStatus').textContent = err.message || 'No se pudo consultar la red.';
+    if ($('radar').open) mintNotice('Radar interrumpido. Volvé a consultar las aperturas.', true);
   } finally { button.disabled = false; }
 }
 
@@ -368,7 +408,11 @@ function renderReport(report) {
     const r = await api.post('/api/paper/scenario', { id: report.id, netSale })
       .catch(() => ({ error: 'No se pudo calcular el escenario.' }));
     if (current !== attempt || $('paperList').value !== report.id || netSale !== $('netSale').value.trim()) return;
-    $('margin').textContent = r.ok ? `Margen hipotético con gas máximo: ${money(r.scenario.marginWei)}` : r.error;
+    if (!r.ok) { $('margin').textContent = r.error; return; }
+    const { minSold, marginWei } = r.scenario;
+    const recovery = minSold === null ? 'Ni vendiendo todo el lote se cubre el costo máximo.'
+      : `Ventas para cubrir el costo máximo: ${minSold} de ${report.nfts}.`;
+    $('margin').textContent = `Margen hipotético con gas máximo: ${money(marginWei)} si vendés todo. ${recovery}`;
   };
 }
 
@@ -492,6 +536,7 @@ async function connectStream() {
     try {
       const r = JSON.parse(e.data);
       setRunning(false);
+      noticeResult(r);
       if (r.paper) {
         const report = r.paper;
         if (report.chainId === state.currentNetwork?.chainId) showPreparation(report);
@@ -511,12 +556,7 @@ async function connectStream() {
         `Omitidas: ${r.skipped.length}`, `Pendientes: ${pending}`, `Errores: ${r.errors.length}`
       ].join(' · ');
       log($('mintFeedback').textContent, r.error || r.errors?.length ? 'err' : pending || r.reason ? 'warn' : 'info');
-      if (r.success) {
-        playSound();
-        if ('Notification' in window && Notification.permission === 'granted') {
-          new Notification('✅ Mint completado', { body: `${r.results?.length || 0} wallets exitosas` });
-        }
-      }
+      if (r.success && !r.preview && !pending && r.results?.length && !r.recovered) playSound();
     } catch (_) {}
   });
   es.addEventListener('running', (e) => {
@@ -762,9 +802,6 @@ async function startMint(checkOnly = false) {
     const remaining = state.limit ? BigInt(state.limit.remainingWei) : ethers.parseEther(manual.sessionLimit);
     if (ethers.parseEther(manual.budget) > remaining) return mintError('El lote excede el límite disponible de esta red.', 'budget');
     if (!window.confirm(`${name} (${chainId})\n${manual.contract || url}\n${quantity} NFT por wallet, hasta ${manual.price} por NFT. ${state.wallets.length} wallets cargadas.\nMáximo con gas de ejecución: ${manual.budget} ${state.currentNetwork.currency}. No incluye cargos adicionales de la red.\nDisponible en la sesión: ${amount(remaining, state.currentNetwork.currency)}.\n¿Autorizar el envío?`)) return;
-  }
-  if (!preview && 'Notification' in window && Notification.permission === 'default') {
-    Notification.requestPermission();
   }
   saveSettings();
   setRunning(true, preview);
@@ -1032,6 +1069,16 @@ async function init(nets) {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+  $('mintTest').onclick = async () => {
+    const status = $('mintTestStatus');
+    if ($('mintLevel').value === 'off') { status.textContent = 'Activá los avisos para probar.'; return; }
+    try {
+      if (Notification.permission === 'default') await Notification.requestPermission();
+      if (Notification.permission !== 'granted') throw Error();
+      new Notification('Mint · Prueba', { body: 'Sin transacciones.' });
+      status.textContent = 'Prueba solicitada. Los avisos se envían con la pestaña en segundo plano.';
+    } catch { status.textContent = 'Escritorio no disponible. Revisá los permisos del navegador. El historial sigue activo.'; }
+  };
   const dialog = $('access');
   const input = $('accessToken');
   const submit = $('accessSubmit');
