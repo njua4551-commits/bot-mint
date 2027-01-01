@@ -60,7 +60,7 @@ redirecciones. No se combina con firmas o pruebas manuales, espejo ni la prueba 
 Clientes anteriores con URL y API configurada pueden desactivarlo con `manual.individualAccess: false`.
 La detección automática de fuentes internas desde páginas externas queda desactivada en el mint web.
 
-### Simulación de SeaDrop v1 por contrato
+### SeaDrop v1 por contrato
 
 En Ethereum, Base, Polygon, Arbitrum One y Monad, elegí **Simular** e indicá la colección,
 tu dirección pública, cantidad y precio máximo. Si no existe `mintPrice()` y responde
@@ -68,14 +68,14 @@ tu dirección pública, cantidad y precio máximo. Si no existe `mintPrice()` y 
 el bot consulta el distribuidor estándar de OpenSea. Verifica presencia de código, horario del
 último bloque, precio, suministro, cupo por wallet y un único destinatario de comisión permitido.
 Relee la configuración antes de simular `mintPublic` y estima el gas sobre el distribuidor.
-El pagador simulado recibe los NFT. No se firma ni se habilita el envío.
+El destinatario es el pagador. Para enviar desde el panel se exige elegir **Permitir mint público**, indicar presupuesto y usar el contrato directo. El código del distribuidor debe coincidir con la huella registrada para la red. Esta comprobación no certifica la colección. Probado sin transacciones reales.
 
 Si hay raíz Merkle, firmantes o colecciones de acceso configuradas, el registro indica cuáles
 y detiene la ruta pública aunque pudiera estar abierta. Su configuración no demuestra que la
 wallet esté incluida ni que esas fases sigan activas. Una simulación sin reversión tampoco
 certifica el código, la seguridad o la entrega futura. Pruebas locales con contratos simulados.
 
-### Simulación de thirdweb Drop por contrato
+### thirdweb Drop por contrato
 
 Usá **Simular** con la dirección del ERC-721, tu dirección pública, cantidad y precio máximo.
 El adaptador lee la fase activa del [formato multifase](https://github.com/thirdweb-dev/contracts/blob/main/contracts/extension/interface/IClaimCondition.sol)
@@ -88,7 +88,7 @@ comprobada durante la simulación se descarta el resultado.
 
 Solo moneda nativa y precio heredado de la fase (hoja con precio `MaxUint256` y moneda `ZeroAddress`).
 Quedan fuera las pruebas vacías con raíz activa, descuentos personalizados, ERC-20, firmas,
-datos adicionales, espera de fases futuras y envío real. Verificación local con respuestas ABI
+datos adicionales y espera de fases futuras. El envío exige fase pública sin raíz y autorización expresa igual que SeaDrop. Verificación local con respuestas ABI
 simuladas; no garantiza disponibilidad ni identidad del contrato. El chequeo manual de whitelist
 por separado no simula `claim`.
 
@@ -128,7 +128,7 @@ un indicador de apertura como `saleActive()`, autorización comprobable como
 se requiere `mintedBy(address)`. No se presupone que un mint sea público si falta
 la verificación. El informe marca los perfiles externos para revisión incluso si
 simulan bien. Una interfaz declarada no certifica que el contrato sea legítimo.
-**Aperturas** sigue siendo específico de `WhitelistTestNFT` en 10143. Solana,
+En 10143, **Aperturas** sigue siendo específico de `WhitelistTestNFT`. Solana,
 Bitcoin, Sui y TON tienen formatos distintos y requieren motores propios.
 
 Se admiten gas EIP-1559 y, fuera de 10143, gas clásico cuando no hay tarifas
@@ -186,9 +186,11 @@ vigilando si se recarga el panel. El modo Monitor con envío es distinto.
 
 ## Aperturas, riesgo e historial local
 
-- **Aperturas** mira los últimos 100 bloques por `SaleStatusChanged(true)`.
-  Comprueba como máximo 10 contratos recientes, su código, precio, pausa,
-  suministro y cantidad por wallet. Si no hay coincidencias, repite cada 20 s
+- **Aperturas** mira 100 bloques en Monad Testnet y 10 en las demás EVM.
+  Busca `SaleStatusChanged(true)` y, fuera de 10143, emisiones `Transfer` desde cero.
+  Comprueba hasta 10 contratos, precio, suministro y estado de la fase.
+  La actividad puede pertenecer a colecciones falsas. Verificá la dirección oficial
+  y simulá los permisos por wallet. Si no hay coincidencias, repite cada 20 s
   mientras se mantenga abierto el diálogo. No es un índice de todo el mercado:
   depende de `eth_getLogs`, de la ventana de bloques y del perfil local. Elegir
   un resultado deja el máximo por NFT en cero y activa la simulación.

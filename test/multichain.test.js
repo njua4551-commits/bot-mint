@@ -101,6 +101,18 @@ function fixture(t, net, legacy = false) {
 }
 
 const witness = ['0x' + 'ab'.repeat(32)];
+test('Radar EVM: valida ERC721 y descarta ventas cerradas', async t => {
+  const { discover } = require('../src/mint/discovery');
+  const f = fixture(t, resolveNetwork('base'));
+  f.provider.getBlockNumber = async () => 300;
+  f.provider.getLogs = async () => [{address:contract, blockNumber:300,index:1,
+    topics:[id('SaleStatusChanged(bool)')],data:zeroPadValue('0x01',32)}];
+  assert.equal((await discover(f.engine)).matches[0].unitWei,'3');
+  f.flags.closed=1;
+  assert.equal((await discover(f.engine)).matches.length,0);
+  f.flags.erc721=false;
+  assert.equal((await discover(f.engine)).matches.length,0);
+});
 test('la guía de acceso guarda solo categorías, nunca la prueba ni errores RPC', () => {
   const report = result => assess({chainId:8453,currency:'ETH',quantity:1,contract},result);
   const blocked = report({error:`SeaDrop: acceso configurado por lista Merkle ${witness[0]}`});
@@ -140,6 +152,7 @@ test('SeaDrop: detecta rutas y simula solo fase pública inequívoca en el distr
     }
     const {name,fragment} = abi.parseTransaction(tx);
     if (name === 'mintPrice') return '0x';
+    if (name === 'getActiveClaimConditionId') return '0x';
     if (name === 'getMintStats') return abi.encodeFunctionResult(fragment,[minted,8,10]);
     return original(tx);
   };
@@ -151,6 +164,7 @@ test('SeaDrop: detecta rutas y simula solo fase pública inequívoca en el distr
   assert.equal((await run()).skipped.length,1);
   minted = 0;
   await assert.rejects(run({preview:false}), /SeaDrop/);
+  await assert.rejects(run({preview:false,publicDrop:true}), /distribuidor desconocido/);
   await assert.rejects(run({proof:witness}), /SeaDrop/);
   root = witness[0];
   await assert.rejects(run(), /Merkle/);
@@ -181,7 +195,8 @@ test('Drop: verifica fase, cuenta y precio exactos, sin aceptar condiciones púb
     const { name, args, fragment } = abi.parseTransaction(tx);
     const encode = v => abi.encodeFunctionResult(fragment, [v]);
     switch (name) {
-      case 'mintPrice': case 'getMintStats': return '0x';
+      case 'mintPrice': return '0x';
+      case 'getMintStats': return abi.encodeFunctionResult(fragment,[0,1,10]);
       case 'getActiveClaimConditionId': return encode(phase);
       case 'getClaimConditionById': return encode([0, 10, 2, 1, root, 3, native, '']);
       case 'verifyClaim':
@@ -209,9 +224,13 @@ test('Drop: verifica fase, cuenta y precio exactos, sin aceptar condiciones púb
   root = '0x'+'00'.repeat(32);
   assert.equal((await run()).simulated.length, 0);
   assert.equal((await run({proof:[],limit:0})).simulated.length, 1);
+  Object.assign(f.request.params,{ publicDrop:true,proof:[],limit:0 });
+  assert.equal((await f.send('0.1')).results.length,1);
+  assert.equal(f.signed[0].to,contract);
+  assert.equal(f.signed[0].value,3n);
   changed = true;
   assert.equal((await run({proof:[],limit:0})).simulated.length, 0);
-  assert.equal(f.sent.length + f.signed.length, 0);
+  assert.equal(f.sent.length + f.signed.length, 2);
 });
 test('una prueba manual no se comparte entre wallets ni se descarta en espejo', async t => {
   const f = fixture(t, resolveNetwork('base'));

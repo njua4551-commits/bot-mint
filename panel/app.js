@@ -174,8 +174,8 @@ function displayLimit(limit) {
 const accessGuides = new Map([
   ['pending', ['Confirmación pendiente', 'Revisá la transacción anterior en el explorador antes de volver a intentar.']],
   ['seadrop-private', ['SeaDrop · acceso privado', 'Consultá en el registro qué exige la colección: lista, firma o tenencia de NFT. Usá el sitio oficial para esa fase.']],
-  ['seadrop', ['SeaDrop · fase pública', 'Solo simulación. Revisá el precio y el gas en el informe. El bot no envía por esta vía.']],
-  ['thirdweb', ['Formato thirdweb · por fases', 'Solo simulación. Confirmá la fase y el cupo en la colección antes de continuar.']],
+  ['seadrop', ['SeaDrop · fase pública', 'Simulá primero. El envío público requiere contrato directo y autorización expresa.']],
+  ['thirdweb', ['Formato thirdweb · por fases', 'El envío requiere una fase pública en moneda nativa. Las listas privadas solo se simulan.']],
   ['merkle', ['Revisá la prueba Merkle', 'Usá la prueba oficial de esa wallet y fase. Pegala en Prueba Merkle y simulá con una sola dirección.']],
   ['credential', ['Falta la autorización individual', 'Pedí la prueba o firma en el sitio oficial. Para ingresarla a mano, seleccioná una sola wallet.']],
   ['quota', ['Cupo insuficiente', 'Comprobá cuántos NFT le quedan a cada wallet y ajustá la cantidad.']],
@@ -237,7 +237,8 @@ function showNetwork(network) {
     $('customChain').value = network.chainId;
     $('customCurrency').value = network.currency;
   }
-  $('discover').hidden = network.chainId !== 10143;
+  $('discover').hidden = false;
+  $('publicDrop').checked = false;
   $('budgetCurrency').textContent = `(${state.currentNetwork.currency || ''})`;
   $('networkGrid').value = network.key;
   networkFields();
@@ -313,7 +314,7 @@ async function scanOpenings() {
   }
   if (!$('radar').open) $('radar').showModal();
   $('opportunities').replaceChildren();
-  $('scanStatus').textContent = 'Comprobando los últimos 100 bloques…';
+  $('scanStatus').textContent = 'Comprobando bloques recientes…';
   button.disabled = true;
   try {
     const scan = await api.post('/api/discovery', { chainId: state.currentNetwork?.chainId, quantity });
@@ -330,7 +331,7 @@ async function scanOpenings() {
     for (const item of scan.matches) {
       const choice = document.createElement('button');
       choice.title = item.address;
-      choice.textContent = `${short(item.address)} · ${amount(item.unitWei, 'MON')} · ${item.remaining} disponibles`;
+      choice.textContent = `${short(item.address)} · ${amount(item.unitWei, state.currentNetwork.currency)} · ${item.remaining} disponibles`;
       choice.addEventListener('click', () => {
         if (state.currentNetwork?.chainId !== scan.chainId) return;
         if (!$('urlRow').hidden) $('toggleUrl').click();
@@ -344,7 +345,7 @@ async function scanOpenings() {
         $('radar').close();
         $('manualContract').focus();
         $('mintFeedback').className = '';
-        $('mintFeedback').textContent = `Precio observado: ${amount(item.unitWei, 'MON')}. ` +
+        $('mintFeedback').textContent = `Precio observado: ${amount(item.unitWei, state.currentNetwork.currency)}. ` +
           (BigInt(item.unitWei) ? 'Indicá tu máximo por NFT para simular.' : 'Listo para comprobar las wallets.');
       });
       $('opportunities').append(choice);
@@ -761,6 +762,7 @@ async function startMint(checkOnly = false) {
     contract: $('manualContract').value.trim() || null,
     price: $('manualPrice').value.trim() || null,
     budget: $('preview').checked ? null : $('budget').value.trim(),
+    publicDrop: !$('preview').checked && $('publicDrop').checked,
     sessionLimit: $('sessionLimit').value.trim() || $('budget').value.trim(),
     salt: $('manualSalt').value.trim() || null,
     individualAccess: $('individualAccess').checked,
@@ -986,7 +988,7 @@ async function init(nets) {
     button.addEventListener('click', () => button.closest('dialog').close());
   });
   $('launchpadUrl').addEventListener('input', () => { $('individualAccess').checked = false; resetLink(); });
-  $('manualContract').addEventListener('input', () => { $('individualAccess').checked = false; });
+  $('manualContract').addEventListener('input', () => { $('individualAccess').checked = false; $('publicDrop').checked = false; });
   $('toggleUrl').addEventListener('click', () => {
     resetLink();
     const opening = $('urlRow').hidden;
@@ -1026,6 +1028,7 @@ async function init(nets) {
     const preview = state.running ? state.activePreview : $('preview').checked;
     $('preview').closest('label').hidden = state.running;
     $('budgetRow').hidden = preview;
+    $('publicDrop').checked = false;
     document.querySelector('.addresses').hidden = !preview;
     $('previewAddresses').hidden = !preview;
     $('addressHint').hidden = !preview;

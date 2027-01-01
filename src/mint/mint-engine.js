@@ -288,18 +288,20 @@ class MintEngine {
 
   async readPrice(contract, params) {
     const price = await optional(contract, 'mintPrice');
+    if (params.publicDrop && (price != null || params.accessEndpoint || params.testOnly))
+      throw new Error('Desactivá la autorización de fase pública para otros métodos');
     if (price == null && !params.testOnly) {
+      const id = await optional(contract, 'getActiveClaimConditionId');
+      if (id != null) {
+        params[drop.phaseKey] = await drop.phase(contract, id, params);
+        return params[drop.phaseKey].price;
+      }
       const stats = await optional(contract, 'getMintStats', ethers.ZeroAddress);
       if (stats != null) {
         const phase = await seaDrop.inspect(contract, params, this.net.chainId);
         if (stats[1] >= stats[2]) throw new Error('Suministro insuficiente');
         params[drop.phaseKey] = { ...phase, remaining: stats[2] - stats[1] };
         return phase.price;
-      }
-      const id = await optional(contract, 'getActiveClaimConditionId');
-      if (id != null) {
-        params[drop.phaseKey] = await drop.phase(contract, id, params);
-        return params[drop.phaseKey].price;
       }
     }
     if (typeof price !== 'bigint' || price < 0n) throw new Error('Precio sin verificar');
@@ -381,7 +383,8 @@ class MintEngine {
     else sim = await this.simulateMint(contract, wallet, local, quantity);
     if (!sim.ok) throw new Error('Simulación revertida; envío cancelado');
     const data = sim.data;
-    if (phase && !params.preview) throw new Error('Adaptador exclusivo de simulación');
+    if (phase && !params.preview && (params.publicDrop !== true || !params.budget ||
+        sim.value !== params.unitWei * BigInt(quantity))) throw new Error('Falta autorización o cambió el precio de fase');
     const tx = { to: sim.to ?? target, chainId, data, value: sim.value, ...gas };
     const [balance, estimate, nonce] = await Promise.all([
       this.provider.getBalance(address, 'pending'),
@@ -406,6 +409,13 @@ class MintEngine {
         ? await this.provider.send('eth_getCode', [target, 'latest'])
         : await this.provider.getCode(target);
       if (ethers.keccak256(runtime) !== params.codeHash) throw new Error('El código del contrato cambió; firma cancelada');
+      if (phase) {
+        const again = await this.checkEligibility(contract, address, local, quantity);
+        const check = phase.seaDrop ? await seaDrop.simulate(contract,address,quantity,local,phase)
+          : await drop.simulate(contract,address,local,again);
+        if (check.data !== data || check.value !== tx.value || (check.to ?? target) !== tx.to)
+          throw new Error('Cambió la operación de mint');
+      }
       await this.verifyProviderNetwork();
       this.cancel.signal.throwIfAborted();
       params.reserveCost?.(sim.value + gas.gasLimit * rate);
@@ -489,8 +499,8 @@ class MintEngine {
       params.unitWei = await this.readPrice(contract, params);
       emit(`Precio por NFT: ${ethers.formatEther(params.unitWei)} ${this.net.currency || ''}`, 'info');
       const phase = params[drop.phaseKey];
-      if (phase) emit(phase.seaDrop ? 'SeaDrop v1 · simulación pública' : `Fase de claim ${phase.id} · solo simulación`, 'info');
-      let status = phase ? { available: true, reason: phase.seaDrop ? 'SeaDrop público · solo simulación' : `Fase de claim ${phase.id} · solo simulación`,
+      if (phase) emit(phase.seaDrop ? 'SeaDrop v1 · fase pública' : `Fase de claim ${phase.id}`, 'info');
+      let status = phase ? { available: true, reason: phase.seaDrop ? 'SeaDrop público' : `Fase de claim ${phase.id}`,
         remaining: String(phase.remaining) } : await this.checkMintAvailability(contract, quantity, params.testOnly);
       broadcast('availability', status);
       if (status.wait && !params.accessEndpoint && !params.mintPageUrl && !params.perWalletData && !params.proof?.length && !params.signature &&

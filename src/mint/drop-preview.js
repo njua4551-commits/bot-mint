@@ -13,10 +13,13 @@ const abi = [
 ];
 
 async function phase(contract, id, params) {
-  if (params.preview !== true || params.testOnly || params.mintPageUrl) {
-    throw new Error('Colección con fases de claim: solo simulación directa por contrato');
+  if ((params.preview !== true && params.publicDrop !== true) || params.testOnly || params.mintPageUrl) {
+    throw new Error('Colección con fases de claim: autorizá el mint público directo por contrato');
   }
   const c = await contract.getClaimConditionById(id);
+  if (!params.preview && (c.merkleRoot !== ethers.ZeroHash || params.perWalletData)) {
+    throw new Error('claim privado: solo simulación');
+  }
   if (c.currency.toLowerCase() !== native) throw new Error('claim: solo moneda nativa, sin aprobaciones ERC-20');
   if (c.pricePerToken > priceLimit(params.price)) throw new Error('Precio de fase superior al máximo autorizado');
   return { id, price: c.pricePerToken, root: c.merkleRoot, limit: c.quantityLimitPerWallet,
@@ -35,7 +38,7 @@ async function verify(contract, address, params, quantity) {
   const { id, price, root, limit, remaining } = params[phaseKey];
   const restricted = root !== ethers.ZeroHash;
   const proof = params.proof ?? [];
-  if (params.preview !== true || params.accessFailed || params.missingAccess ||
+  if ((!params.preview && (params.publicDrop !== true || restricted)) || params.accessFailed || params.missingAccess ||
       (params.signature && params.signature !== '0x')) throw new Error('Credencial no compatible con claim');
   if (!Array.isArray(proof) || proof.length > 64 || !proof.every(x => typeof x === 'string' && ethers.isHexString(x, 32))) {
     throw new Error('Prueba Merkle con formato inválido');
@@ -70,7 +73,7 @@ async function simulate(contract, address, params, checked) {
     throw new Error(error.code === 'CALL_EXCEPTION' ? 'Simulación revertida en claim' : 'Consulta RPC de claim fallida');
   }
   await unchanged(contract, params);
-  return { ok: true, method: 'claim (solo simulación)', data, value: checked.value };
+  return { ok: true, method: 'claim', data, value: checked.value };
 }
 
 module.exports = { abi, phaseKey, phase, verify, simulate };

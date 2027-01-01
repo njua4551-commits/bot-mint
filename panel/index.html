@@ -100,6 +100,7 @@
       <div id="budgetRow" hidden>
         <label for="budget">Presupuesto con gas de ejecución <span id="budgetCurrency"></span></label>
         <input id="budget" type="text" inputmode="decimal" placeholder="Máximo entre todas las wallets" autocomplete="off">
+        <label><input type="checkbox" id="publicDrop"> Permitir mint público SeaDrop o thirdweb por contrato</label>
         <label for="sessionLimit">Límite acumulado de esta red</label>
         <input id="sessionLimit" inputmode="decimal" placeholder="Por defecto, el presupuesto del lote" autocomplete="off" aria-describedby="remaining">
         <p class="hint" id="remaining"></p>
@@ -189,7 +190,7 @@
 </dialog>
 <dialog id="radar" aria-labelledby="radarTitle">
   <div class="row"><h2 id="radarTitle">Aperturas recientes</h2><button data-close aria-label="Cerrar"><svg class="icon"><use href="#close"/></svg></button></div>
-  <p class="hint">WhitelistTestNFT en Monad Testnet. Al elegir un contrato se activa la simulación. El permiso de cada wallet se comprueba al simular.</p>
+  <p class="hint">Actividad ERC-721 reciente. En Monad Testnet solo se busca WhitelistTestNFT. Elegí un contrato para simular y comprobar permisos. Verificá la colección por separado.</p>
   <p id="scanStatus" role="status"></p>
   <div id="opportunities"></div>
   <button class="btn" id="scanAgain">Actualizar</button>

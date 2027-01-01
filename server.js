@@ -271,8 +271,8 @@ app.post('/api/scrape', (req,res)=>analyzeLink(req,res,true));
 let scanning = false;
 app.post('/api/discovery', async (req, res) => {
   const engine = state.engine;
-  if (scanning || state.connecting || !engine || req.body?.chainId !== 10143) {
-    return res.status(409).json({ ok: false, error: 'Conectá Monad Testnet y esperá a que termine la consulta' });
+  if (scanning || state.connecting || !engine || req.body?.chainId !== state.network?.chainId) {
+    return res.status(409).json({ ok: false, error: 'Conectá la red y esperá a que termine la consulta' });
   }
   scanning = true;
   try {
@@ -280,7 +280,7 @@ app.post('/api/discovery', async (req, res) => {
     if (engine !== state.engine || state.connecting) throw new Error('La red cambió durante la consulta');
     res.json({ ok: true, ...scan });
   } catch {
-    res.status(400).json({ ok: false, error: 'No se pudo verificar el rango de bloques en Monad Testnet' });
+    res.status(400).json({ ok: false, error: 'El RPC no permitió verificar los bloques recientes' });
   } finally { scanning = false; }
 });
 
@@ -394,6 +394,7 @@ app.post('/api/mint', async (req, res) => {
         contract,
         price: manual.price ?? '0',
         budget: manual.budget,
+        publicDrop: manual.publicDrop === true && !url && mode !== 'mirror',
         reserveCost,
         preview,
         testOnly: chainId === 10143 && !url,
